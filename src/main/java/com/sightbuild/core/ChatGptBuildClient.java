@@ -22,7 +22,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 		String model = config.selectedModel();
 		int blockLimit = config.maxBlocks;
 		int radius = Math.max(10, config.scanRadius + 3);
-		String prompt = ClaudeBuildClient.systemPrompt()
+		String prompt = ClaudeBuildClient.systemPrompt(context)
 				+ "\nReturn only the blueprint JSON. Use the context below and do not call tools.\n\n"
 				+ context.toPromptText(userPrompt, blockLimit);
 		return CompletableFuture.supplyAsync(() -> {
@@ -59,8 +59,8 @@ final class ChatGptBuildClient implements BuildModelClient {
 					throw new IllegalStateException("Codex could not complete the request. Check your ChatGPT sign-in and usage in Codex.");
 				}
 				String text = LocalModelProcess.readText(response);
-				BuildPlan plan = LocalModelProcess.compilePlan(text, blockLimit, radius, "ChatGPT");
-				plan.usage = readUsage(LocalModelProcess.readText(status), model);
+				GenerationUsage usage = readUsage(LocalModelProcess.readText(status), model);
+				BuildPlan plan = BuildPlan.fromProviderResponse(text, blockLimit, radius, "ChatGPT", usage);
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {

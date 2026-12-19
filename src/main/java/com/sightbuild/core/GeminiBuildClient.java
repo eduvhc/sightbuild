@@ -93,7 +93,8 @@ public class GeminiBuildClient implements BuildModelClient {
 						String text = result.text().trim();
 						cb.onProgress("Compiling blueprint", result.detectedName() != null ? result.detectedName() : "Parsing JSON...",
 								text.length(), result.opsDetected(), result.detectedName());
-						return CompletableFuture.completedFuture(BuildPlan.fromJson(text));
+						return CompletableFuture.completedFuture(BuildPlan.fromProviderResponse(text, config.maxBlocks,
+								Math.max(10, config.scanRadius + 3), label, null));
 					}
 				});
 	}
@@ -213,7 +214,7 @@ public class GeminiBuildClient implements BuildModelClient {
 		JsonObject root = new JsonObject();
 
 		JsonObject system = new JsonObject();
-		system.add("parts", textParts(ClaudeBuildClient.systemPrompt()));
+		system.add("parts", textParts(ClaudeBuildClient.systemPrompt(context)));
 		root.add("systemInstruction", system);
 
 		JsonArray parts = new JsonArray();

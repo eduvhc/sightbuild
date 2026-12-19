@@ -3,6 +3,7 @@ package com.sightbuild.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.sightbuild.core.BuildContext;
 import com.sightbuild.core.Craftables;
+import com.sightbuild.core.SurvivalSite;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -120,6 +121,19 @@ public final class ContextScanner {
 			));
 		}
 		return future;
+	}
+
+	static BuildContext withSurvivalSite(Minecraft client, BuildContext context, int radius) {
+		ClientLevel level = client.level;
+		BlockPos anchor = new BlockPos(context.anchorX(), context.anchorY(), context.anchorZ());
+		Map<String, Integer> inventory = SurvivalMaterials.inventory(client.player.getInventory());
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		SurvivalSite site = SurvivalSite.capture(radius, relative -> {
+			pos.set(anchor.getX() + relative.x(), anchor.getY() + relative.y(), anchor.getZ() + relative.z());
+			return !level.isInWorldBounds(pos) || !level.hasChunkAt(pos)
+					|| !level.getWorldBorder().isWithinBounds(pos) || !level.getBlockState(pos).isAir();
+		}, SurvivalMaterials.lightSources(inventory));
+		return context.withSurvivalSite(inventory, site);
 	}
 
 	private static final Set<String> WATER_COLUMN_BLOCKS = Set.of(

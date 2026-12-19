@@ -154,6 +154,7 @@ final class SurvivalBuilder {
 		double reach = player.blockInteractionRange();
 		if (!level.getEntities((Entity) null, new AABB(pos), entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return null;
 		for (Direction face : Direction.values()) {
+			if (SurvivalMaterials.requiresFloor(expected.getBlock()) && face != Direction.UP) continue;
 			BlockPos support = pos.relative(face.getOpposite());
 			if (!level.hasChunkAt(support)) continue;
 			BlockState state = level.getBlockState(support);

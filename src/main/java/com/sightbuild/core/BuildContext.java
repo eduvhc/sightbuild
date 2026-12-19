@@ -21,16 +21,30 @@ public record BuildContext(
 		List<String> nearbyNotableBlocks,
 		Map<String, Integer> inventoryBlocks,
 		Map<String, Integer> craftableSuggestions,
-		String screenshotBase64Png
+		String screenshotBase64Png,
+		SurvivalSite survivalSite
 ) {
+	public BuildContext(int anchorX, int anchorY, int anchorZ, int playerRelX, int playerRelY, int playerRelZ,
+			String facing, String biome, String dimension, int scanRadius, int[][] relativeHeightmap,
+			String[][] surfaceBlocks, int[][] waterDepth, List<String> nearbyNotableBlocks,
+			Map<String, Integer> inventoryBlocks, Map<String, Integer> craftableSuggestions, String screenshotBase64Png) {
+		this(anchorX, anchorY, anchorZ, playerRelX, playerRelY, playerRelZ, facing, biome, dimension,
+				scanRadius, relativeHeightmap, surfaceBlocks, waterDepth, nearbyNotableBlocks, inventoryBlocks,
+				craftableSuggestions, screenshotBase64Png, null);
+	}
+
 	public int gridSize() {
 		return scanRadius * 2 + 1;
 	}
 
 	public BuildContext withOwnedBuildingBlocks(Map<String, Integer> ownedBlocks) {
+		return withSurvivalSite(ownedBlocks, survivalSite);
+	}
+
+	public BuildContext withSurvivalSite(Map<String, Integer> ownedBlocks, SurvivalSite site) {
 		return new BuildContext(anchorX, anchorY, anchorZ, playerRelX, playerRelY, playerRelZ,
 				facing, biome, dimension, scanRadius, relativeHeightmap, surfaceBlocks, waterDepth,
-				nearbyNotableBlocks, Map.copyOf(ownedBlocks), Map.of(), screenshotBase64Png);
+				nearbyNotableBlocks, Map.copyOf(ownedBlocks), Map.of(), screenshotBase64Png, site);
 	}
 
 	public int surfaceOffsetAt(int relX, int relZ) {
@@ -53,7 +67,9 @@ public record BuildContext(
 				.append(") facing ").append(facing)
 				.append(" (+X=East, -X=West, +Z=South, -Z=North, +Y=Up)\n");
 		sb.append("- Biome: ").append(biome).append(" | Dimension: ").append(dimension).append("\n");
-		sb.append("- Max total blocks allowed: ").append(maxBlocks).append("\n\n");
+		int available = survivalSite == null ? maxBlocks
+				: Math.min(maxBlocks, inventoryBlocks.values().stream().mapToInt(Integer::intValue).sum());
+		sb.append("- Max total blocks allowed: ").append(available).append("\n\n");
 
 		int size = gridSize();
 		sb.append("2D TOP-DOWN TERRAIN & WATER MAP (NORTH=-Z at top, SOUTH=+Z at bottom, WEST=-X left, EAST=+X right):\n");
@@ -140,9 +156,13 @@ public record BuildContext(
 			nearbyNotableBlocks.stream().limit(25).forEach(s -> sb.append("- ").append(s).append('\n'));
 		}
 
+		if (survivalSite != null) survivalSite.appendPrompt(sb);
+
 		sb.append("\nPLAYER SURVIVAL INVENTORY (exact placeable blocks & counts):\n");
 		if (inventoryBlocks.isEmpty()) {
-			sb.append("- (no building blocks in inventory; design a tasteful survival build using local biome blocks or blocks requested by the user)\n");
+			sb.append(survivalSite == null
+					? "- (no building blocks in inventory; design a tasteful survival build using local biome blocks or blocks requested by the user)\n"
+					: "- (no supported building blocks available; do not assume any materials)\n");
 		} else {
 			inventoryBlocks.forEach((id, count) ->
 					sb.append("- ").append(id).append(": ").append(count).append('\n'));

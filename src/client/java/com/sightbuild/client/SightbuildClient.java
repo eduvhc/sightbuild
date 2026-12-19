@@ -5,6 +5,8 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.sightbuild.core.BuildContext;
 import com.sightbuild.core.BuildPlan;
 import com.sightbuild.core.BuildModels;
+import com.sightbuild.core.BuildModelClient;
+import com.sightbuild.core.GenerationUsage;
 import com.sightbuild.core.SightbuildConfig;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -18,6 +20,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
@@ -28,11 +31,11 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 public class SightbuildClient implements ClientModInitializer {
@@ -248,20 +251,8 @@ public class SightbuildClient implements ClientModInitializer {
 			return;
 		}
 		survivalBuilder.stop();
-		String modelPrompt = strictSurvival ? prompt + """
-
-				REQUIRED SURVIVAL AUTO-BUILD CONSTRAINTS:
-				Use exclusively the exact block IDs and quantities listed in PLAYER SURVIVAL INVENTORY.
-				Do not assume crafting, gathering, chests, or extra blocks. Make the requested structure
-				smaller if necessary. All final placed blocks must be within those counts, including every
-				detail and foundation. Use only default block states, with logs vertical (axis=y).
-				Do not use stairs, slabs, fences, doors, vegetation, gravity blocks, containers, or any
-				other block ID outside this inventory list. Omit air from the final plan.
-				Build on top of empty terrain cells, not by replacing terrain or existing blocks.
-				Make a small connected design with support from the ground and ordinary survival reach.
-				These constraints take precedence over decorative requirements and earlier suggestions.
-				""" : prompt;
-		boolean captureScreenshot = config.needsApiKey() && config.includeScreenshot;
+		SightbuildConfig settings = config.snapshot();
+		boolean captureScreenshot = settings.needsApiKey() && settings.includeScreenshot;
 		long startedAt = System.currentTimeMillis();
 		GenerationRequest request = new GenerationRequest(client.level, new GenerationStatus(true, startedAt,
 				"Scanning surroundings",
@@ -270,35 +261,106 @@ public class SightbuildClient implements ClientModInitializer {
 		generation = request;
 		sendInfo(source, "Scanning terrain, sight, and inventory for " + modelLabel + ": \"" + prompt + "\"...");
 
-		ContextScanner.capture(client, config.scanRadius, captureScreenshot)
-				.thenCompose(captured -> {
-					if (generation != request || !request.belongsTo(client)) {
-						return CompletableFuture.<GenerationResult>failedFuture(new IllegalStateException("World changed."));
-					}
-					BuildContext buildCtx = strictSurvival ? captured.withOwnedBuildingBlocks(owned) : captured;
-					request.status = new GenerationStatus(true, startedAt,
-							"Contacting " + modelLabel, config.model, 0, 0);
-					return BuildModels.clientFor(config.model).generate(config, buildCtx, modelPrompt, (stage, detail, chars, ops, name) -> {
-						request.status = new GenerationStatus(true, startedAt, stage, detail, chars, ops);
-					}).thenApply(plan -> new GenerationResult(buildCtx, plan));
-				})
-				.whenComplete((result, error) -> client.execute(() -> {
+		ContextScanner.capture(client, settings.scanRadius, captureScreenshot)
+				.whenComplete((captured, error) -> client.execute(() -> {
 					if (generation != request) return;
-					generation = null;
 					if (!request.belongsTo(client)) return;
 					if (error != null) {
-						Throwable cause = error;
-						while (cause.getCause() != null && cause instanceof CompletionException) {
-							cause = cause.getCause();
-						}
-						LOGGER.error("Sightbuild generation failed", cause);
-						sendError(source, "Generation failed: " + cause.getMessage());
+						finishGenerationError(source, error);
 						return;
 					}
-					var usage = result.plan().usage();
-					String label = usage == null ? modelLabel : provider + usage.model();
-					applyPlan(source, result.context(), result.plan(), label, strictSurvival);
+					try {
+						BuildContext buildCtx = strictSurvival ? ContextScanner.withSurvivalSite(client, captured,
+								Math.max(10, settings.scanRadius + 3)) : captured;
+						requestPlan(source, request, settings, buildCtx, prompt, modelLabel, provider, false, null);
+					} catch (RuntimeException failure) {
+						finishGenerationError(source, failure);
+					}
 				}));
+	}
+
+	private static void requestPlan(FabricClientCommandSource source, GenerationRequest request,
+			SightbuildConfig settings, BuildContext context, String prompt, String modelLabel, String provider,
+			boolean revision, GenerationUsage previousUsage) {
+		Minecraft client = source.getClient();
+		long startedAt = request.status.startedAtMs();
+		if (context.survivalSite() != null && context.inventoryBlocks().isEmpty()) {
+			generation = null;
+			sendError(source, "No supported building blocks remain in your inventory.");
+			return;
+		}
+		request.status = new GenerationStatus(true, startedAt, revision ? "Adapting the design" : "Contacting " + modelLabel,
+				settings.model, 0, 0);
+		BuildModels.clientFor(settings.model).generate(settings, context, prompt, (stage, detail, chars, ops, name) ->
+				request.status = new GenerationStatus(true, startedAt, stage, detail, chars, ops))
+				.whenComplete((plan, error) -> client.execute(() -> {
+					if (generation != request || !request.belongsTo(client)) return;
+					if (context.survivalSite() != null && (client.gameMode == null
+							|| client.gameMode.getPlayerMode() != GameType.SURVIVAL)) {
+						generation = null;
+						sendError(source, "Survival mode changed before the design was ready.");
+						return;
+					}
+					if (error != null) {
+						Throwable cause = unwrap(error);
+						if (context.survivalSite() != null && !revision
+								&& cause instanceof BuildModelClient.UnusablePlanException invalid) {
+							try {
+								revisePlan(source, request, settings, context, prompt, modelLabel, provider,
+										invalid.getMessage(), combineUsage(previousUsage, invalid.usage()));
+							} catch (RuntimeException failure) {
+								finishGenerationError(source, failure);
+							}
+							return;
+						}
+						finishGenerationError(source, error);
+						return;
+					}
+					try {
+						GenerationUsage usage = combineUsage(previousUsage, plan.usage());
+						String label = plan.usage() == null ? modelLabel : provider + plan.usage().model();
+						String problem = applyPlan(source, context, plan, label, usage, settings);
+						if (problem != null && context.survivalSite() != null && !revision) {
+							revisePlan(source, request, settings, context, prompt, modelLabel, provider, problem, usage);
+							return;
+						}
+						generation = null;
+						if (problem != null) sendError(source, "The design could not fit the available space and materials: " + problem);
+					} catch (RuntimeException failure) {
+						finishGenerationError(source, failure);
+					}
+				}));
+	}
+
+	private static void revisePlan(FabricClientCommandSource source, GenerationRequest request,
+			SightbuildConfig settings, BuildContext context, String prompt, String modelLabel, String provider,
+			String problem, GenerationUsage usage) {
+		sendInfo(source, "Adapting the plan to the available space and materials: " + problem);
+		BuildContext refreshed = ContextScanner.withSurvivalSite(source.getClient(), context,
+				Math.max(10, settings.scanRadius + 3));
+		requestPlan(source, request, settings, refreshed, prompt
+				+ "\nThe previous plan was rejected by the game: " + problem
+				+ "\nReturn a smaller or repositioned complete design using the updated exact space and inventory.",
+				modelLabel, provider, true, usage);
+	}
+
+	private static GenerationUsage combineUsage(GenerationUsage first, GenerationUsage last) {
+		if (first == null) return last;
+		if (last == null) return first;
+		return new GenerationUsage(last.model(), first.inputTokens() + last.inputTokens(),
+				first.outputTokens() + last.outputTokens());
+	}
+
+	private static void finishGenerationError(FabricClientCommandSource source, Throwable error) {
+		generation = null;
+		Throwable cause = unwrap(error);
+		LOGGER.error("Sightbuild generation failed", cause);
+		sendError(source, "Generation failed: " + cause.getMessage());
+	}
+
+	private static Throwable unwrap(Throwable error) {
+		while (error.getCause() != null && error instanceof CompletionException) error = error.getCause();
+		return error;
 	}
 
 	private static void loadDemoBlueprint(FabricClientCommandSource source) {
@@ -313,7 +375,7 @@ public class SightbuildClient implements ClientModInitializer {
 				return;
 			}
 			BuildPlan demo = BuildPlan.createDemoHut(buildCtx);
-			applyPlan(source, buildCtx, demo, "", false);
+			applyPlan(source, buildCtx, demo, "", demo.usage(), config);
 		}));
 	}
 
@@ -322,24 +384,32 @@ public class SightbuildClient implements ClientModInitializer {
 	 *
 	 * @param designedBy the model's display name, shown in chat and the hud so recordings label themselves; blank for the demo
 	 */
-	private static void applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
-			boolean strictSurvival) {
-		BuildPlan.CompiledPlan compiled = plan.compile(config.maxBlocks, Math.max(10, config.scanRadius + 3));
+	private static String applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
+			GenerationUsage usage, SightbuildConfig settings) {
+		boolean strictSurvival = ctx.survivalSite() != null;
+		BuildPlan.CompiledPlan compiled = plan.compile(settings.maxBlocks + (strictSurvival ? 1 : 0),
+				Math.max(10, settings.scanRadius + 3));
 		BlockPos anchor = new BlockPos(ctx.anchorX(), ctx.anchorY(), ctx.anchorZ());
-		ActiveBlueprint bp = ActiveBlueprint.fromCompiled(compiled, anchor, source.getLevel(), designedBy, plan.usage());
+		ActiveBlueprint bp = ActiveBlueprint.fromCompiled(compiled, anchor, source.getLevel(), designedBy, usage);
 		if (strictSurvival) {
+			if (bp.blocks.size() != compiled.blocks().size()) return "One or more block IDs were invalid.";
+			bp = bp.newPlacements(source.getLevel());
+			if (bp.blocks.isEmpty()) return "No new blocks were planned.";
+			List<String> problems = new ArrayList<>();
+			if (bp.blocks.size() > settings.maxBlocks) problems.add("Too many blocks for the configured limit.");
 			var missing = SurvivalMaterials.missing(bp.requiredBaseBlocks, ctx.inventoryBlocks());
-			if (bp.blocks.isEmpty() || bp.blocks.size() != compiled.blocks().size() || !missing.isEmpty()
-					|| bp.blocks.values().stream().anyMatch(state -> !SurvivalMaterials.supported(state))) {
-				sendError(source, "The AI returned a plan that cannot be built from your inventory. "
-						+ (missing.isEmpty() ? "Try a simpler design." : "Missing: " + missing));
-				return;
-			}
+			if (!missing.isEmpty()) problems.add("Unavailable inventory blocks: " + missing);
+			var unsupported = bp.blocks.values().stream().filter(state -> !SurvivalMaterials.supported(state))
+					.map(state -> BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()).distinct().toList();
+			if (!unsupported.isEmpty()) problems.add("Unsupported placement states: " + unsupported);
+			var occupied = bp.blocks.keySet().stream().filter(pos -> ctx.survivalSite().unavailable(
+					new BuildPlan.RelPos(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ())))
+					.limit(12).map(pos -> "(" + (pos.getX() - anchor.getX()) + "," + (pos.getY() - anchor.getY())
+							+ "," + (pos.getZ() - anchor.getZ()) + ")").toList();
+			if (!occupied.isEmpty()) problems.add("Occupied relative positions (x,y,z): " + occupied);
+			if (!problems.isEmpty()) return String.join("; ", problems);
 			String error = SurvivalBuilder.validate(source.getClient(), bp);
-			if (error != null) {
-				sendError(source, "The generated build cannot be started here: " + error);
-				return;
-			}
+			if (error != null) return error;
 		}
 		survivalBuilder.stop();
 		activeBlueprint = new BoundBlueprint(source.getLevel(), bp);
@@ -351,13 +421,14 @@ public class SightbuildClient implements ClientModInitializer {
 			source.sendFeedback(Component.literal("  " + bp.summary).withStyle(ChatFormatting.GRAY));
 		}
 
-		BuildPlan.MaterialAudit audit = compiled.audit(ctx.inventoryBlocks());
-		if (audit.isFullyAffordable()) {
+		var unavailable = strictSurvival ? SurvivalMaterials.missing(bp.requiredBaseBlocks, ctx.inventoryBlocks())
+				: compiled.audit(ctx.inventoryBlocks()).missing();
+		if (unavailable.isEmpty()) {
 			source.sendFeedback(Component.literal("  All materials are already in your inventory!")
 					.withStyle(ChatFormatting.GREEN));
 		} else {
 			source.sendFeedback(Component.literal("  Missing / to craft:").withStyle(ChatFormatting.GOLD));
-			audit.missing().entrySet().stream().limit(8).forEach(e ->
+			unavailable.entrySet().stream().limit(8).forEach(e ->
 					source.sendFeedback(Component.literal("   - " + e.getKey() + " x" + e.getValue())
 							.withStyle(ChatFormatting.YELLOW)));
 		}
@@ -369,6 +440,7 @@ public class SightbuildClient implements ClientModInitializer {
 		} else if (strictSurvival) {
 			sendInfo(source, "Survival: use /sightbuild build to place blocks from your inventory.");
 		}
+		return null;
 	}
 
 	private static void buildActive(FabricClientCommandSource source) {
@@ -583,5 +655,4 @@ public class SightbuildClient implements ClientModInitializer {
 		source.sendError(Component.literal("[Sightbuild] " + msg));
 	}
 
-	private record GenerationResult(BuildContext context, BuildPlan plan) {}
 }

@@ -7,6 +7,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,7 +24,8 @@ final class SurvivalMaterials {
 			"dark_prismarine", "blackstone", "polished_blackstone", "polished_blackstone_bricks",
 			"nether_bricks", "red_nether_bricks", "end_stone", "end_stone_bricks", "purpur_block",
 			"glass", "tinted_glass", "terracotta", "dirt", "coarse_dirt", "moss_block",
-			"glowstone", "sea_lantern", "shroomlight");
+			"glowstone", "sea_lantern", "shroomlight", "ochre_froglight", "verdant_froglight", "pearlescent_froglight",
+			"torch", "soul_torch", "lantern", "soul_lantern");
 
 	static boolean supported(Block block) {
 		var id = BuiltInRegistries.BLOCK.getKey(block);
@@ -60,6 +62,18 @@ final class SurvivalMaterials {
 			if (deficit > 0) missing.put(id, deficit);
 		});
 		return missing;
+	}
+
+	static List<String> lightSources(Map<String, Integer> inventory) {
+		return inventory.keySet().stream().filter(id -> {
+			var block = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse(id));
+			return block.defaultBlockState().getLightEmission() > 0;
+		}).sorted().toList();
+	}
+
+	static boolean requiresFloor(Block block) {
+		return block instanceof net.minecraft.world.level.block.TorchBlock
+				|| block instanceof net.minecraft.world.level.block.LanternBlock;
 	}
 
 	static boolean safeSupport(BlockState state) {

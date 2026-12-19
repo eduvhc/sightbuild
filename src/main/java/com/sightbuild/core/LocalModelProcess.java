@@ -43,16 +43,6 @@ final class LocalModelProcess {
 		return Files.readString(path);
 	}
 
-	static BuildPlan compilePlan(String text, int blockLimit, int radius, String label) {
-		try {
-			BuildPlan plan = BuildPlan.fromJson(text);
-			if (!plan.compile(blockLimit, radius).blocks().isEmpty()) return plan;
-		} catch (RuntimeException ignored) {
-			// Do not display raw model responses or prompt content in errors.
-		}
-		throw new IllegalStateException(label + " did not return a usable blueprint. Try a simpler prompt.");
-	}
-
 	static void cleanUp(Path directory, String... names) {
 		if (directory == null) return;
 		for (String name : names) {

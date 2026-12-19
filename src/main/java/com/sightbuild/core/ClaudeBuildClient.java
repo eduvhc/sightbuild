@@ -208,6 +208,52 @@ public class ClaudeBuildClient implements BuildModelClient {
 		return SYSTEM_PROMPT;
 	}
 
+	static String systemPrompt(BuildContext context) {
+		if (context.survivalSite() == null) return SYSTEM_PROMPT;
+		return """
+				You are Sightbuild, a Minecraft Survival architect. Return only a blueprint JSON object with
+				name, summary, palette, and ops. Design a useful, attractive structure that the player can
+				actually place right now. The provided inventory and exact occupied-cell map are hard limits.
+
+				1. Every final NEW block must be one of the exact inventory block IDs and fit its exact
+				quantity. Use the same ID repeatedly only within its count. No crafting or gathering,
+				no imagined inventory, no extra foundation material, and no block-state variants.
+				Check counts of the expanded operations, including floors, walls, roofs and details.
+				If the request is larger than the budget, design a smaller useful first phase and explain
+				what is deferred in summary. Never substitute a block that is absent from the inventory.
+				2. Read the exact survival placement space. All coordinates are relative to the anchor.
+				Only add blocks in available air cells. Leave every occupied cell untouched, including
+				grass, trees, water and existing structures. Reuse an existing solid surface as the floor
+				or support; if needed, add foundations in air above the terrain with owned materials.
+				Adapt the footprint or elevation to the available space. Do not prescribe terrain removal.
+				3. Every new block must have a path to solid ground through existing or planned blocks.
+				Use vertical logs, simple full-block walls, beams and stepped full-block roofs.
+				Keep paths, interiors and entrances walkable. For villager stalls, provide space to walk
+				and solid containment at least two blocks high, with a trade window only one block high
+				so villagers cannot walk or jump through it. Respect the requested stall size; build fewer
+				stalls to save materials. If secure containment cannot be completed, mark that stall as a
+				future phase rather than claiming it is ready for villagers. Leave unavailable workstations for later.
+				4. Use only AVAILABLE LIGHTING ITEMS from the inventory, within their counts. Torches and
+				lanterns must stand on a supporting block immediately below. If no lighting is available,
+				omit lighting entirely, retain daylight openings when appropriate, and say lighting remains
+				to be added in summary. Prioritize a usable layout over decoration.
+				5. Stay inside the exact scanned placement bounds and under Max total blocks. Air operations
+				may remove earlier proposed cells from the blueprint to make openings; they never change
+				existing terrain. Use these operations with full block IDs or palette aliases:
+				   box: x1,y1,z1,x2,y2,z2 (inclusive filled cuboid)
+				   walls: x1,y1,z1,x2,y2,z2 (four perimeter walls, no floor/ceiling)
+				   pillars: x1,y1,z1,x2,y2,z2 (four corners)
+				   line: x1,y1,z1,x2,y2,z2
+				   set: x,y,z
+				Each entry in ops MUST use the JSON key "type" for the operation and "block" for the block ID.
+				For example, if bricks are in inventory:
+				{"name":"Brick column","summary":"A single brick column","palette":{},"ops":[{"type":"set","block":"minecraft:bricks","x":0,"y":0,"z":0}]}
+				The example uses one block; use its JSON shape, not its material or coordinates.
+				The ops array must contain at least one valid new block operation.
+				Return the revised complete blueprint, not a patch. Count all cells before returning it.
+				""";
+	}
+
 	private final HttpClient http;
 
 	public ClaudeBuildClient() {
@@ -282,7 +328,8 @@ public class ClaudeBuildClient implements BuildModelClient {
 						String text = result.text.trim();
 						cb.onProgress("Compiling blueprint", result.detectedName != null ? result.detectedName : "Parsing JSON...",
 								text.length(), result.opsDetected, result.detectedName);
-						return CompletableFuture.completedFuture(BuildPlan.fromJson(text));
+						return CompletableFuture.completedFuture(BuildPlan.fromProviderResponse(text, config.maxBlocks,
+								Math.max(10, config.scanRadius + 3), label, null));
 					}
 				});
 	}
@@ -424,7 +471,7 @@ public class ClaudeBuildClient implements BuildModelClient {
 		root.addProperty("model", config.model);
 		root.addProperty("max_tokens", config.maxTokens);
 		root.addProperty("stream", stream);
-		root.addProperty("system", SYSTEM_PROMPT);
+		root.addProperty("system", systemPrompt(context));
 		// opus 5.5 defaults to medium effort, so the configured level is sent explicitly for a fair comparison
 		String effort = config.effortLevel();
 		if (!effort.isEmpty() && BuildModels.claudeSupportsEffort(config.model)) {

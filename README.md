@@ -78,10 +78,13 @@ needs a CLI available inside its sandbox or a native launcher such as the Prism 
 
 ## Survival auto-build
 
-When playing in Survival, AI requests are constrained to the exact quantities of supported
-building blocks in main inventory and hotbar, with no assumed crafting or gathering. Plans
-that exceed those supplies or require unsupported blocks are rejected. Only common full
-building blocks and their default states are supported for automatic placement.
+When playing in Survival, AI requests use the exact quantities of supported building blocks
+in the main inventory and hotbar. The complete scanned placement area identifies occupied
+blocks at every height, so the design uses existing terrain without replacing it. The model
+chooses from the available lighting items and omits lighting if none are owned. If the first
+plan conflicts with the terrain or inventory, SightBuild requests one revised design before
+rejecting it. Common full building blocks, standing torches and standing lanterns are
+supported for automatic placement, with no assumed crafting or gathering.
 
 1. Aim at an empty building site and run `/sightbuild <prompt>`.
 2. Review the hologram, then run `/sightbuild build`.

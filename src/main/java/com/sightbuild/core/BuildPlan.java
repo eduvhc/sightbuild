@@ -2,6 +2,7 @@ package com.sightbuild.core;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.annotations.SerializedName;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,6 +31,7 @@ public class BuildPlan {
 	public record RelPos(int x, int y, int z) {}
 
 	public static class BuildOp {
+		@SerializedName(value = "type", alternate = {"op"})
 		public String type; // box, walls, hollow_box, pillars, gable_roof, lean_to_roof, line, set, cylinder
 		public String block; // palette key, direct minecraft:... block state, or mix(id:weight,...)
 		public int x1, y1, z1;
@@ -100,6 +102,19 @@ public class BuildPlan {
 		} catch (JsonSyntaxException e) {
 			throw new IllegalArgumentException("Invalid JSON from model: " + e.getMessage(), e);
 		}
+	}
+
+	static BuildPlan fromProviderResponse(String text, int blockLimit, int radius, String label, GenerationUsage usage) {
+		try {
+			BuildPlan plan = fromJson(text);
+			if (!plan.compile(blockLimit, radius).blocks().isEmpty()) {
+				plan.usage = usage;
+				return plan;
+			}
+		} catch (RuntimeException ignored) {
+			// The provider response may contain private context; report the invalid plan without logging it.
+		}
+		throw new BuildModelClient.UnusablePlanException(label, usage);
 	}
 
 	static String extractJsonObject(String raw) {

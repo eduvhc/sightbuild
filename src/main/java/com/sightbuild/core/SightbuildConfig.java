@@ -152,4 +152,8 @@ public class SightbuildConfig {
 		} catch (IOException ignored) {
 		}
 	}
+
+	public SightbuildConfig snapshot() {
+		return GSON.fromJson(GSON.toJson(this), SightbuildConfig.class);
+	}
 }

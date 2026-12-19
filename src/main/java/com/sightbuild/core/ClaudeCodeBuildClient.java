@@ -46,7 +46,7 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 						|| !"firstParty".equals(ClaudeBuildClient.getStr(account, "apiProvider"))) {
 					throw new IllegalStateException("Claude Code needs a Claude subscription sign-in for this mode.");
 				}
-				Files.writeString(system, ClaudeBuildClient.systemPrompt());
+				Files.writeString(system, ClaudeBuildClient.systemPrompt(context));
 				Files.writeString(input, prompt);
 				var arguments = new ArrayList<>(List.of("--print", "--safe-mode", "--strict-mcp-config",
 						"--tools", "", "--disallowedTools", "*", "--disable-slash-commands",
@@ -70,8 +70,8 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 					throw new IllegalStateException("Claude Code returned an unsuccessful response.");
 				}
 				String text = ClaudeBuildClient.getStr(response, "result");
-				BuildPlan plan = LocalModelProcess.compilePlan(text, blockLimit, radius, "Claude Code");
-				plan.usage = readUsage(response, model);
+				BuildPlan plan = BuildPlan.fromProviderResponse(text, blockLimit, radius, "Claude Code",
+						readUsage(response, model));
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {
