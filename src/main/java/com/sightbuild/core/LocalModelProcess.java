@@ -10,16 +10,16 @@ import java.util.concurrent.TimeUnit;
 final class LocalModelProcess {
 	private LocalModelProcess() {}
 
-	static int run(String executable, List<String> args, Path directory, Path input, Path output,
+	static int run(LocalCli.Invocation invocation, List<String> args, Path directory, Path input, Path output,
 			List<String> ignoredEnvironment, boolean captureErrors, long timeoutSeconds) throws IOException {
-		List<String> command = new ArrayList<>();
-		command.add(executable);
+		List<String> command = new ArrayList<>(invocation.command());
 		command.addAll(args);
 		ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile())
 				.redirectOutput(output.toFile());
 		if (captureErrors) builder.redirectErrorStream(true);
 		else builder.redirectError(ProcessBuilder.Redirect.DISCARD);
 		ignoredEnvironment.forEach(builder.environment()::remove);
+		builder.environment().put("PATH", invocation.path());
 		if (input != null) builder.redirectInput(input.toFile());
 		Process process = builder.start();
 		try {

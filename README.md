@@ -67,8 +67,14 @@ model and provider-reported input and output tokens for the completed request.
 
 These modes use locally installed CLIs to send the prompt, terrain scan, and inventory
 counts to the selected provider. They use text context without screenshots and need no
-Sightbuild API key. If Codex isn't on the game process's PATH, set `codexExecutable` to its
-absolute path in `config/sightbuild.json` while the game is closed.
+Sightbuild API key. Both CLIs are discovered automatically from the game process's PATH and
+common per-user and system installation locations on Windows, macOS and Linux, including
+Homebrew and npm. An old missing executable path falls back to automatic discovery.
+Custom installations can optionally use `codexExecutable` or `claudeExecutable` in
+`config/sightbuild.json`. On SteamOS and other Linux distributions, a native launcher
+can access the installed CLI. Flatpak launchers with existing host-command permission
+also detect a host installation automatically. A launcher that restricts host access
+needs a CLI available inside its sandbox or a native launcher such as the Prism AppImage.
 
 ## Survival auto-build
 

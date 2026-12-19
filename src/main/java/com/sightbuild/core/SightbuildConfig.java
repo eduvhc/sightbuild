@@ -36,6 +36,7 @@ public class SightbuildConfig {
 	public String apiKey = "";
 	public String geminiApiKey = "";
 	public String codexExecutable = "";
+	public String claudeExecutable = "";
 	public String chatGptModel = "gpt-6.3-astra";
 	public String claudeCodeModel = "sonnet";
 	public String model = DEFAULT_MODEL;

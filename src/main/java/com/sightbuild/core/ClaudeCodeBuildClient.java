@@ -22,17 +22,19 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 		ProgressListener progress = listener != null ? listener : (stage, detail, chars, ops, name) -> {};
 		String effort = config.effortLevel();
 		String model = config.selectedModel();
+		String configuredExecutable = config.claudeExecutable;
 		String prompt = context.toPromptText(userPrompt, config.maxBlocks);
 		int radius = Math.max(10, config.scanRadius + 3);
 		int blockLimit = config.maxBlocks;
 		return CompletableFuture.supplyAsync(() -> {
 			Path directory = null;
 			try {
-				directory = Files.createTempDirectory("sightbuild-claude-");
+				directory = LocalCli.createDirectory("sightbuild-claude-");
 				Path input = directory.resolve("request.txt");
 				Path output = directory.resolve("response.json");
 				Path system = directory.resolve("instructions.txt");
-				String executable = locateCli();
+				LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CLAUDE, configuredExecutable,
+						directory, output, CREDENTIAL_ENV);
 				progress.onProgress("Checking Claude Code sign-in", "", 0, 0, "");
 				if (LocalModelProcess.run(executable, List.of("auth", "status"), directory, null, output,
 						CREDENTIAL_ENV, false, 15) != 0) {
@@ -54,6 +56,12 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				progress.onProgress("Waiting for Claude Code", model, 0, 0, "");
 				if (LocalModelProcess.run(executable, arguments, directory, input, output,
 						CREDENTIAL_ENV, false, 240) != 0) {
+					if (Files.isRegularFile(output)) {
+						JsonObject failure = readOptionalResponse(output);
+						if (failure != null && isUsageLimit(failure)) {
+							throw new IllegalStateException("Claude Code subscription usage limit reached. Try later or switch provider.");
+						}
+					}
 					throw new IllegalStateException("Claude Code could not complete the request. Check your sign-in and usage in Claude Code.");
 				}
 				JsonObject response = readResponse(output);
@@ -72,6 +80,20 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				LocalModelProcess.cleanUp(directory, "request.txt", "instructions.txt", "response.json");
 			}
 		});
+	}
+
+	static boolean isUsageLimit(JsonObject response) {
+		return "429".equals(ClaudeBuildClient.getStr(response, "api_error_status"))
+				|| "rate_limit_error".equals(ClaudeBuildClient.getStr(response, "api_error_type"))
+				|| "usage_limit_reached".equals(ClaudeBuildClient.getStr(response, "api_error"));
+	}
+
+	private static JsonObject readOptionalResponse(Path path) {
+		try {
+			return readResponse(path);
+		} catch (IOException | IllegalStateException ignored) {
+			return null;
+		}
 	}
 
 	static GenerationUsage readUsage(JsonObject response, String requested) {
@@ -96,13 +118,6 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				+ GenerationUsage.count(usage, "cache_read_input_tokens")
 				+ GenerationUsage.count(usage, "cache_creation_input_tokens");
 		return new GenerationUsage(model, input, GenerationUsage.count(usage, "output_tokens"));
-	}
-
-	private static String locateCli() {
-		boolean windows = System.getProperty("os.name").startsWith("Windows");
-		String executable = windows ? "claude.exe" : "claude";
-		Path nativeInstall = Path.of(System.getProperty("user.home"), ".local", "bin", executable);
-		return Files.isRegularFile(nativeInstall) ? nativeInstall.toAbsolutePath().toString() : executable;
 	}
 
 	private static JsonObject readResponse(Path path) throws IOException {

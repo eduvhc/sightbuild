@@ -28,11 +28,12 @@ final class ChatGptBuildClient implements BuildModelClient {
 		return CompletableFuture.supplyAsync(() -> {
 			Path directory = null;
 			try {
-				directory = Files.createTempDirectory("sightbuild-chatgpt-");
+				directory = LocalCli.createDirectory("sightbuild-chatgpt-");
 				Path input = directory.resolve("request.txt");
 				Path status = directory.resolve("status.txt");
 				Path response = directory.resolve("blueprint.json");
-				String executable = locateCli(configuredExecutable);
+				LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CODEX, configuredExecutable,
+						directory, status, CREDENTIAL_ENV);
 				progress.onProgress("Checking ChatGPT sign-in", "", 0, 0, "");
 				if (LocalModelProcess.run(executable, List.of("login", "status"), directory, null, status,
 						CREDENTIAL_ENV, true, 15) != 0
@@ -63,7 +64,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {
-				throw new IllegalStateException("Could not run Codex. Check the local CLI installation or codexExecutable in sightbuild.json.");
+			throw new IllegalStateException("Could not run Codex. Check the local CLI installation and retry.");
 			} finally {
 				LocalModelProcess.cleanUp(directory, "request.txt", "status.txt", "blueprint.json");
 			}
@@ -87,14 +88,4 @@ final class ChatGptBuildClient implements BuildModelClient {
 		return null;
 	}
 
-	private static String locateCli(String configured) {
-		if (configured == null || configured.isBlank()) {
-			return System.getProperty("os.name").startsWith("Windows") ? "codex.exe" : "codex";
-		}
-		Path executable = Path.of(configured);
-		if (!executable.isAbsolute() || !Files.isRegularFile(executable)) {
-			throw new IllegalStateException("Set codexExecutable in sightbuild.json to the absolute path of the Codex CLI.");
-		}
-		return executable.toString();
-	}
 }
