@@ -14,18 +14,21 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -39,7 +42,7 @@ public final class BlueprintRenderer {
 		HudElementRegistry.addLast(HUD_ID, BlueprintRenderer::renderHud);
 	}
 
-	private record GhostBlock(BlockPos pos, boolean wrong, boolean hasBlock) {}
+	private record GhostBlock(BlockPos pos, boolean wrong, boolean hasBlock, boolean focused) {}
 
 	private static void onCollectSubmits(LevelRenderContext context) {
 		ActiveBlueprint blueprint = SightbuildClient.getActiveBlueprint();
@@ -60,6 +63,7 @@ public final class BlueprintRenderer {
 		}
 
 		List<GhostBlock> ghosts = new ArrayList<>();
+		BlockPos target = SightbuildClient.getBuildTarget();
 		for (Map.Entry<BlockPos, BlockState> entry : blueprint.blocks.entrySet()) {
 			BlockPos pos = entry.getKey();
 			BlockState expected = entry.getValue();
@@ -69,7 +73,7 @@ public final class BlueprintRenderer {
 			}
 			boolean wrong = !actual.isAir() && !actual.canBeReplaced();
 			boolean hasBlock = ownedBlocks.contains(expected.getBlock());
-			ghosts.add(new GhostBlock(pos, wrong, hasBlock));
+			ghosts.add(new GhostBlock(pos, wrong, hasBlock, pos.equals(target)));
 		}
 		if (ghosts.isEmpty()) return;
 
@@ -86,6 +90,8 @@ public final class BlueprintRenderer {
 				float r, g, b, a;
 				if (ghost.wrong()) {
 					r = 1.0f; g = 0.25f; b = 0.25f; a = 0.32f;
+				} else if (ghost.focused()) {
+					r = 0.25f; g = 1.0f; b = 0.35f; a = 0.48f;
 				} else if (ghost.hasBlock()) {
 					r = 0.18f; g = 0.85f; b = 1.0f; a = 0.24f;
 				} else {
@@ -103,6 +109,8 @@ public final class BlueprintRenderer {
 				float r, g, b;
 				if (ghost.wrong()) {
 					r = 1.0f; g = 0.25f; b = 0.25f;
+				} else if (ghost.focused()) {
+					r = 0.25f; g = 1.0f; b = 0.35f;
 				} else if (ghost.hasBlock()) {
 					r = 0.2f; g = 0.9f; b = 1.0f;
 				} else {
@@ -133,7 +141,8 @@ public final class BlueprintRenderer {
 		ActiveBlueprint.Progress progress = blueprint.computeSummary(client.level);
 		int pct = progress.total() == 0 ? 100 : (progress.placed() * 100) / progress.total();
 
-		String targetHint = findLookedAtHint(client, blueprint);
+		String buildHint = buildTargetHint(client, blueprint);
+		String targetHint = buildHint != null ? buildHint : findLookedAtHint(client, blueprint);
 		String stats = progress.placed() + " / " + progress.total() + " blocks (" + pct + "%)";
 		if (progress.wrong() > 0) {
 			stats += "  [" + progress.wrong() + " wrong]";
@@ -168,7 +177,8 @@ public final class BlueprintRenderer {
 		gui.fill(barX, barY, barX + fillW, barY + barH, 0xFF33D6FF);
 
 		if (targetHint != null) {
-			gui.text(font, font.plainSubstrByWidth(targetHint, textWidth), x + 8, y + 36 + extra, 0xFFFFD166);
+			gui.text(font, font.plainSubstrByWidth(targetHint, textWidth), x + 8, y + 36 + extra,
+					buildHint != null ? 0xFF5CFF7C : 0xFFFFD166);
 		}
 	}
 
@@ -221,6 +231,32 @@ public final class BlueprintRenderer {
 			}
 		}
 		return null;
+	}
+
+	private static String buildTargetHint(Minecraft client, ActiveBlueprint blueprint) {
+		BlockPos target = SightbuildClient.getBuildTarget();
+		if (target == null) return null;
+		BlockState state = blueprint.blocks.get(target);
+		if (state == null) return null;
+		Vec3 offset = Vec3.atCenterOf(target).subtract(client.player.getEyePosition());
+		double distance = offset.length();
+		String action = "Placing";
+		if (SightbuildClient.waitingForBuildTarget()) {
+			float yaw = (float) Math.toDegrees(Math.atan2(-offset.x, offset.z));
+			float pitch = (float) -Math.toDegrees(Math.atan2(offset.y, offset.horizontalDistance()));
+			float yawDelta = Mth.wrapDegrees(yaw - client.player.getYRot());
+			float pitchDelta = pitch - client.player.getXRot();
+			if (Math.abs(yawDelta) > 160) action = "Turn around";
+			else if (yawDelta > 15) action = "Turn right";
+			else if (yawDelta < -15) action = "Turn left";
+			else if (pitchDelta > 15) action = "Look down";
+			else if (pitchDelta < -15) action = "Look up";
+			else if (client.player.getBoundingBox().intersects(new AABB(target))) action = "Step off target";
+			else if (!client.player.isWithinBlockInteractionRange(target, 0)) action = "Move closer";
+			else action = "Move for clear view";
+		}
+		return String.format(Locale.ROOT, "%s · %.1f m · %s", action, distance,
+				state.getBlock().getName().getString());
 	}
 
 	private static void emitFilledBox(

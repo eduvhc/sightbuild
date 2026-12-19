@@ -86,6 +86,11 @@ plan conflicts with the terrain or inventory, SightBuild requests one revised de
 rejecting it. Common full building blocks, standing torches and standing lanterns are
 supported for automatic placement, with no assumed crafting or gathering.
 
+During automatic placement, the builder chooses reachable blocks nearest the player's current
+view, with the crosshair taking priority. It recalculates the order as the player looks around.
+The next suggested placement turns green and the HUD shows its direction and distance when
+the player needs to move or look elsewhere.
+
 1. Aim at an empty building site and run `/sightbuild <prompt>`.
 2. Review the hologram, then run `/sightbuild build`.
 3. Keep the remaining blocks within normal placement reach and stand where their support faces

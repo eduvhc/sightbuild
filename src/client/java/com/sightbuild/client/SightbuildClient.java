@@ -82,6 +82,14 @@ public class SightbuildClient implements ClientModInitializer {
 		return bound != null && bound.level() == Minecraft.getInstance().level ? bound.plan() : null;
 	}
 
+	static BlockPos getBuildTarget() {
+		return survivalBuilder.active() ? survivalBuilder.focus() : null;
+	}
+
+	static boolean waitingForBuildTarget() {
+		return survivalBuilder.active() && survivalBuilder.waitingForReach();
+	}
+
 	public static boolean isGenerating() {
 		GenerationRequest request = generation;
 		return request != null && request.belongsTo(Minecraft.getInstance());
@@ -636,7 +644,7 @@ public class SightbuildClient implements ClientModInitializer {
 		sendInfo(source, bp.name + ": " + p.placed() + "/" + p.total() + " placed, "
 				+ p.remaining() + " remaining" + (p.wrong() > 0 ? " (" + p.wrong() + " wrong)" : ""));
 		if (!bp.usageText.isBlank()) sendInfo(source, bp.designedBy + " used " + bp.usageText + ".");
-		if (survivalBuilder.active()) sendInfo(source, "Survival auto-build is active. Move to reach the remaining blocks.");
+		if (survivalBuilder.active()) sendInfo(source, "Survival auto-build is active. Look at the section to build and follow the green target.");
 		Map<String, Integer> inv = ContextScanner.scanInventoryBlocks(source.getPlayer().getInventory());
 		p.remainingByBlock().entrySet().stream().limit(8).forEach(e -> {
 			int have = inv.getOrDefault(e.getKey(), 0);
