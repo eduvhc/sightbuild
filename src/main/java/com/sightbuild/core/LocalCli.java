@@ -30,7 +30,30 @@ final class LocalCli {
 
 	record Invocation(List<String> command, String path) {}
 
+	/** a CLI that started and passed its sign-in check, for the executable setting it was found with. */
+	private record Verified(String configured, Invocation invocation) {}
+
+	/**
+	 * finding a CLI and checking its sign-in start two or three processes, about 1 s for Codex and 2 s for Claude
+	 * Code, so they run once per game session; a failed request forgets the result and the next one checks again.
+	 */
+	private static final Map<Tool, Verified> VERIFIED = new java.util.concurrent.ConcurrentHashMap<>();
+
 	private LocalCli() {}
+
+	/** the invocation that passed its sign-in check this session, or null when it must be found and checked. */
+	static Invocation verified(Tool tool, String configured) {
+		Verified v = VERIFIED.get(tool);
+		return v != null && v.configured().equals(String.valueOf(configured)) ? v.invocation() : null;
+	}
+
+	static void remember(Tool tool, String configured, Invocation invocation) {
+		VERIFIED.put(tool, new Verified(String.valueOf(configured), invocation));
+	}
+
+	static void forget(Tool tool) {
+		VERIFIED.remove(tool);
+	}
 
 	static Path createDirectory(String prefix) throws IOException {
 		if (!env(System.getenv(), "FLATPAK_ID").isBlank()) {
