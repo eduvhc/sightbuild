@@ -23,6 +23,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.GameType;
@@ -392,6 +393,25 @@ public class SightbuildClient implements ClientModInitializer {
 	 *
 	 * @param designedBy the model's display name, shown in chat and the hud so recordings label themselves; blank for the demo
 	 */
+	/**
+	 * planned cells that a full solid block already fills, such as a floor sunk one block into a hillside. the
+	 * existing block does the planned block's job, so dropping these saves a second design request. leaves are
+	 * kept out because they decay, and a plan that overlaps more than a few cells still goes back to the model.
+	 */
+	private static Set<BlockPos> solidOverlaps(ClientLevel level, ActiveBlueprint bp, BuildContext ctx, BlockPos anchor) {
+		Set<BlockPos> filled = new java.util.LinkedHashSet<>();
+		for (BlockPos pos : bp.blocks.keySet()) {
+			if (!ctx.survivalSite().unavailable(new BuildPlan.RelPos(pos.getX() - anchor.getX(),
+					pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ())) || !level.hasChunkAt(pos)) continue;
+			BlockState existing = level.getBlockState(pos);
+			if (existing.getFluidState().isEmpty() && !existing.is(BlockTags.LEAVES)
+					&& existing.isCollisionShapeFullBlock(level, pos)) {
+				filled.add(pos);
+			}
+		}
+		return filled.size() <= Math.max(4, bp.blocks.size() / 10) ? filled : Set.of();
+	}
+
 	private static String applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
 			GenerationUsage usage, SightbuildConfig settings) {
 		boolean strictSurvival = ctx.survivalSite() != null;
@@ -402,6 +422,12 @@ public class SightbuildClient implements ClientModInitializer {
 		if (strictSurvival) {
 			if (bp.blocks.size() != compiled.blocks().size()) return "One or more block IDs were invalid.";
 			bp = bp.newPlacements(source.getLevel());
+			Set<BlockPos> filled = solidOverlaps(source.getLevel(), bp, ctx, anchor);
+			if (!filled.isEmpty()) {
+				bp = bp.without(filled);
+				sendInfo(source, "Kept " + filled.size() + " existing solid block" + (filled.size() == 1 ? "" : "s")
+						+ " where the design overlapped the terrain.");
+			}
 			if (bp.blocks.isEmpty()) return "No new blocks were planned.";
 			List<String> problems = new ArrayList<>();
 			if (bp.blocks.size() > settings.maxBlocks) problems.add("Too many blocks for the configured limit.");

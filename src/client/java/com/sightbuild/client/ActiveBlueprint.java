@@ -75,6 +75,18 @@ public class ActiveBlueprint {
 		return new ActiveBlueprint(name, summary, designedBy, usage, anchor, remaining, required);
 	}
 
+	/** the same blueprint without the given cells, with its material counts recomputed. */
+	ActiveBlueprint without(java.util.Set<BlockPos> cells) {
+		Map<BlockPos, BlockState> remaining = new LinkedHashMap<>();
+		Map<String, Integer> required = new LinkedHashMap<>();
+		for (var entry : blocks.entrySet()) {
+			if (cells.contains(entry.getKey())) continue;
+			remaining.put(entry.getKey(), entry.getValue());
+			required.merge(BuiltInRegistries.BLOCK.getKey(entry.getValue().getBlock()).toString(), 1, Integer::sum);
+		}
+		return new ActiveBlueprint(name, summary, designedBy, usage, anchor, remaining, required);
+	}
+
 	private static BlockState parseBlockState(
 			String raw,
 			net.minecraft.core.HolderLookup<Block> blockLookup
