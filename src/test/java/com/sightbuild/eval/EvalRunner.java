@@ -95,7 +95,7 @@ public final class EvalRunner {
 			model = meta[0];
 			version = meta[1] + (o.recompile() ? " (plans recompiled with current BuildPlan)" : "");
 		}
-		int maxRadius = Math.max(10, config.scanRadius + 3);
+		int maxRadius = config.buildRadius();
 		System.out.println("[eval] run=" + out.getFileName() + " version=" + version + " model=" + model
 				+ " samples=" + o.samples() + " scenarios=" + scenarios.size() + (o.rescore() != null ? " (rescore)" : ""));
 
@@ -128,7 +128,7 @@ public final class EvalRunner {
 			// a stalled stream must become a retryable infra error instead of hanging the whole run
 			res = client.generate(config, sc.context(), sc.prompt(), null)
 					// longer than the clients' own request timeout, so a slow high-effort plan is not cut off and paid for twice
-					.orTimeout(ClaudeBuildClient.REQUEST_TIMEOUT_SECONDS + 60, java.util.concurrent.TimeUnit.SECONDS)
+					.orTimeout(BuildModelClient.REQUEST_TIMEOUT_SECONDS + 60, java.util.concurrent.TimeUnit.SECONDS)
 					.handle((plan, err) -> err == null ? Result.ok(plan) : classify(err))
 					.join();
 			if (!(res instanceof Result.Err<BuildPlan> e) || e.error().kind() != Result.Kind.INFRA) break;

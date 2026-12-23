@@ -21,7 +21,7 @@ Check me out on X [@mylom01](https://x.com/mylom01).
    - Direct API providers can receive a downscaled first-person screenshot (toggleable).
    - Scans your inventory for exact `{block_id: count}`. Survival auto-build plans use supported blocks already owned.
 3. **Live streaming & hologram:**
-   - Requests a compact architectural JSON plan through the selected provider and shows progress in the top-left HUD.
+   - Requests a compact architectural JSON plan through the selected provider and shows progress in the top-left HUD. Every provider reads the same prompt, and each operation is a short array such as `["box","B",-4,0,-3,2,0,3]`, which keeps plans short to write.
    - Compiles architectural primitives (`box`, `walls`, `pillars`, `gable_roof` with two-tone trim and upside-down eave stairs, `lean_to_roof`, `cylinder`, `line`, `set`, and deterministic `mix(...)` block texturing) into world-anchored block states.
    - Renders a color-coded ghost-block hologram in survival:
      - **Cyan:** block is in your inventory
@@ -139,7 +139,7 @@ That's one build per model, so treat the scores as an example rather than a rank
 
 ### Cost per build
 
-You pay your provider directly for every build. Each request sends about 7,000 input tokens, mostly the system prompt, plus roughly 1,100 more when the screenshot is on. Output is the plan itself plus the model's thinking, which is billed as output and can be 1 to 3 times the plan's length at `high` effort. These are estimates from the cottage runs above, not measured bills:
+You pay your provider directly for every build. Each request sends a system prompt of about 3,300 tokens (800 in Survival), which the Anthropic API caches after the first build, plus 200 to 600 tokens describing the site and inventory, and roughly 1,100 more when the screenshot is on. Output is the plan itself plus the model's thinking, which is billed as output and can be 1 to 3 times the plan's length at `high` effort. The table below was estimated from the cottage runs above, before plans moved to the array format, which writes the same build in about 60% fewer tokens; treat it as an upper bound, not a measured bill:
 
 | Model | Price (input / output per 1M tokens) | Plan only | Likely with thinking |
 |---|---|---|---|
@@ -185,6 +185,18 @@ gradle runEval -PevalArgs="--rescore my-run --out my-run-rescored" --no-daemon
 ```
 
 The eval harness scores builds across 8 synthetic scenarios (N-S and E-W rivers, sloping beach, steep cliff, tight survival inventory, neighboring house, medieval cottage + turret, stone-timber bridge) on structural validity, grounding, bridge shore-to-shore crossing, interior walkability, survival budget compliance, and architectural craft (asymmetrical compound massing, block texturing, and micro-details), and renders isometric PNG previews to `eval-output/`.
+
+## Prompt and plan format
+
+Everything a model reads is built in `BuildPrompt`, so Claude, Gemini, ChatGPT and Claude Code all receive the same text. The system prompt is static for each mode, Creative or Survival, so providers can cache it. Everything that changes between requests is in the user message, with the request last:
+
+- `GROUND` gives the surface height of each column, with `~` marking water. Identical neighbouring rows share one `z=a..b` line.
+- In Survival, `PLACEMENT` gives the exact occupied cells: each column's ground height plus anything occupied above it.
+- Block ids leave out the `minecraft:` prefix, and the parser adds it back.
+
+`Primitive` lists every operation a model may write, with its argument order and description. The parser, the compiler and the prompt's operation table all read that list. Adding a primitive takes a new constant there and a case in `BuildPlan.compile`; the compiler's exhaustive switch flags the missing case. Plans in the older object form (`{"type":"box","block":...}`) still parse.
+
+A new provider implements `BuildModelClient`. It sends `BuildPrompt.system(context)` and `BuildPrompt.user(context, prompt, maxBlocks)`, then hands the reply to `BuildPlan.fromProviderResponse`. `ProviderSupport` has the shared streaming progress, timeouts and error helpers. `PromptBudgetTest` fails when a prompt grows past its size budget, and it writes every prompt to `build/prompts/` so you can read them.
 
 ---
 

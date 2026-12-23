@@ -16,15 +16,15 @@ final class ChatGptBuildClient implements BuildModelClient {
 	@Override
 	public CompletableFuture<BuildPlan> generate(SightbuildConfig config, BuildContext context,
 			String userPrompt, ProgressListener listener) {
-		ProgressListener progress = listener != null ? listener : (stage, detail, chars, ops, name) -> {};
+		ProgressListener progress = ProviderSupport.orSilent(listener);
 		String effort = config.effortLevel();
 		String configuredExecutable = config.codexExecutable;
 		String model = config.selectedModel();
 		int blockLimit = config.maxBlocks;
-		int radius = Math.max(10, config.scanRadius + 3);
-		String prompt = ClaudeBuildClient.systemPrompt(context)
+		int radius = config.buildRadius();
+		String prompt = BuildPrompt.system(context)
 				+ "\nReturn only the blueprint JSON. Use the context below and do not call tools.\n\n"
-				+ context.toPromptText(userPrompt, blockLimit);
+				+ BuildPrompt.user(context, userPrompt, blockLimit);
 		return CompletableFuture.supplyAsync(() -> {
 			Path directory = null;
 			try {
@@ -64,7 +64,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {
-			throw new IllegalStateException("Could not run Codex. Check the local CLI installation and retry.");
+				throw new IllegalStateException("Could not run Codex. Check the local CLI installation and retry.");
 			} finally {
 				LocalModelProcess.cleanUp(directory, "request.txt", "status.txt", "blueprint.json");
 			}
@@ -75,7 +75,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 		for (String line : events.lines().toList().reversed()) {
 			try {
 				var event = JsonParser.parseString(line).getAsJsonObject();
-				if (!"turn.completed".equals(ClaudeBuildClient.getStr(event, "type"))
+				if (!"turn.completed".equals(ProviderSupport.str(event, "type"))
 						|| !event.has("usage") || !event.get("usage").isJsonObject()) continue;
 				var usage = event.getAsJsonObject("usage");
 				if (!usage.has("input_tokens") || !usage.has("output_tokens")) return null;

@@ -1,6 +1,7 @@
 package com.sightbuild.core;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.annotations.SerializedName;
 
@@ -19,7 +20,7 @@ public class BuildPlan {
 	public GenerationUsage usage() {
 		return usage;
 	}
-	private static final Gson GSON = new Gson();
+	private static final Gson GSON = new GsonBuilder().registerTypeAdapterFactory(new BuildOpJson()).create();
 	/** a mix entry with an optional trailing weight, e.g. "minecraft:stone_bricks[foo=bar]:5". */
 	private static final Pattern WEIGHTED = Pattern.compile("^(.*?):(\\d{1,4})$");
 
@@ -30,25 +31,32 @@ public class BuildPlan {
 
 	public record RelPos(int x, int y, int z) {}
 
+	/** one model-written operation; {@link Primitive} lists the types and the fields each one reads. */
 	public static class BuildOp {
 		@SerializedName(value = "type", alternate = {"op"})
-		public String type; // box, walls, hollow_box, pillars, gable_roof, lean_to_roof, line, set, cylinder
-		public String block; // palette key, direct minecraft:... block state, or mix(id:weight,...)
+		public String type;
+		/** palette key, block id with optional [states], or mix(id:weight,...); roofs use it as their stairs. */
+		public String block;
 		public int x1, y1, z1;
 		public int x2, y2, z2;
 		public int x, y, z;
 		public int radius;
 		public int height;
 		public boolean hollow;
-		// For gable_roof:
-		public String axis;       // "x" (ridge runs along X) or "z" (ridge runs along Z)
-		public String stairBlock; // e.g. "minecraft:spruce_stairs"
-		public String ridgeBlock; // e.g. "minecraft:spruce_slab"
-		public String gableBlock; // e.g. "minecraft:oak_planks"
-		// for gable_roof and lean_to_roof (v0.1.4):
-		public String trimStairBlock; // contrasting stairs on the two outer gable/side edges
-		public Boolean eaveTrim;      // upside-down stairs under the overhanging edges; null means true
-		public String facing;         // lean_to_roof only: the low eave side ("north"|"south"|"east"|"west")
+		/** gable_roof: "x" runs the ridge along X, anything else along Z. */
+		public String axis;
+		public String stairBlock;
+		@SerializedName(value = "ridgeBlock", alternate = {"ridge"})
+		public String ridgeBlock;
+		@SerializedName(value = "gableBlock", alternate = {"gable"})
+		public String gableBlock;
+		/** contrasting stairs on the two outer gable or side edges. */
+		@SerializedName(value = "trimStairBlock", alternate = {"trim"})
+		public String trimStairBlock;
+		/** upside-down stairs under the overhanging edges; null means true. */
+		public Boolean eaveTrim;
+		/** lean_to_roof: the low eave side, "north"|"south"|"east"|"west". */
+		public String facing;
 	}
 
 	public record CompiledPlan(
@@ -96,6 +104,7 @@ public class BuildPlan {
 			}
 			if (plan.palette == null) plan.palette = new LinkedHashMap<>();
 			if (plan.ops == null) plan.ops = new ArrayList<>();
+			plan.ops.removeIf(java.util.Objects::isNull);
 			if (plan.name == null || plan.name.isBlank()) plan.name = "Generated Build";
 			if (plan.summary == null) plan.summary = "";
 			return plan;
@@ -131,28 +140,15 @@ public class BuildPlan {
 	public CompiledPlan compile(int maxBlocks, int maxRadius) {
 		Map<RelPos, String> result = new LinkedHashMap<>();
 		for (BuildOp op : ops) {
-			if (op == null || op.type == null) continue;
-			String opType = op.type.toLowerCase();
-			if ("gable_roof".equals(opType)) {
-				drawGableRoof(result, op, maxBlocks, maxRadius);
-				continue;
-			}
-			if ("lean_to_roof".equals(opType)) {
-				drawLeanToRoof(result, op, maxBlocks, maxRadius);
-				continue;
-			}
-			String stateStr = resolveBlock(op.block);
-			if (stateStr == null || stateStr.isBlank()) continue;
-
-			switch (opType) {
-				case "set" -> putBlock(result, op.x, op.y, op.z, stateStr, maxBlocks, maxRadius);
-				case "box" -> fillBox(result, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, stateStr, maxBlocks, maxRadius);
-				case "walls" -> fillWalls(result, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, stateStr, maxBlocks, maxRadius);
-				case "hollow_box" -> fillBox(result, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, stateStr, maxBlocks, maxRadius);
-				case "pillars" -> fillPillars(result, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, stateStr, maxBlocks, maxRadius);
-				case "line" -> drawLine(result, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, stateStr, maxBlocks, maxRadius);
-				case "cylinder" -> drawCylinder(result, op.x, op.y, op.z, op.radius, op.height, op.hollow, stateStr, maxBlocks, maxRadius);
-				default -> {}
+			Primitive primitive = op == null ? null : Primitive.named(op.type);
+			if (primitive == null) continue;
+			switch (primitive) {
+				case GABLE_ROOF -> drawGableRoof(result, op, maxBlocks, maxRadius);
+				case LEAN_TO_ROOF -> drawLeanToRoof(result, op, maxBlocks, maxRadius);
+				default -> {
+					String state = resolveBlock(op.block);
+					if (state != null && !state.isBlank()) drawSimple(result, primitive, op, state, maxBlocks, maxRadius);
+				}
 			}
 		}
 
@@ -162,6 +158,19 @@ public class BuildPlan {
 			required.merge(baseId, 1, Integer::sum);
 		}
 		return new CompiledPlan(name, summary, result, required);
+	}
+
+	private static void drawSimple(Map<RelPos, String> out, Primitive primitive, BuildOp op, String state, int maxBlocks, int maxRadius) {
+		switch (primitive) {
+			case SET -> putBlock(out, op.x, op.y, op.z, state, maxBlocks, maxRadius);
+			case BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, state, maxBlocks, maxRadius);
+			case HOLLOW_BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, state, maxBlocks, maxRadius);
+			case WALLS -> fillWalls(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
+			case PILLARS -> fillPillars(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
+			case LINE -> drawLine(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
+			case CYLINDER -> drawCylinder(out, op.x, op.y, op.z, op.radius, op.height, op.hollow, state, maxBlocks, maxRadius);
+			case GABLE_ROOF, LEAN_TO_ROOF -> throw new IllegalArgumentException("roofs resolve their own materials");
+		}
 	}
 
 	/**

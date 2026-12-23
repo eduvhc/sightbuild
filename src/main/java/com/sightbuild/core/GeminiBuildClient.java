@@ -19,11 +19,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import static com.sightbuild.core.ProviderSupport.obj;
+import static com.sightbuild.core.ProviderSupport.str;
+
 /**
  * Generates build plans with Google's Gemini API (generateContent / streamGenerateContent).
  *
- * <p>It sends the same system prompt and context text as {@link ClaudeBuildClient}, so a comparison between
- * providers only varies the model.
+ * <p>It sends the same {@link BuildPrompt} as every other provider, so a comparison between providers only
+ * varies the model.
  */
 public class GeminiBuildClient implements BuildModelClient {
 	private static final String API_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
@@ -51,18 +54,17 @@ public class GeminiBuildClient implements BuildModelClient {
 			ProgressListener listener) {
 		String apiKey = config.resolveGeminiApiKey();
 		if (apiKey.isEmpty()) {
-			return ClaudeBuildClient.fail("No Gemini API key configured. Run /sightbuild geminikey <key> or set GEMINI_API_KEY.");
+			return ProviderSupport.fail("No Gemini API key configured. Run /sightbuild geminikey <key> or set GEMINI_API_KEY.");
 		}
-		ProgressListener cb = listener != null ? listener : (s, d, c, o, n) -> {};
+		ProgressListener cb = ProviderSupport.orSilent(listener);
 		String label = BuildModels.displayName(config.model);
 		cb.onProgress("Sending to " + label, config.model, 0, 0, null);
 
-		boolean preferStream = !"false".equalsIgnoreCase(System.getProperty("sightbuild.stream", "true"));
-		if (!preferStream) return send(config, context, userPrompt, apiKey, false, label, cb);
+		if (!ProviderSupport.preferStream()) return send(config, context, userPrompt, apiKey, false, label, cb);
 		return send(config, context, userPrompt, apiKey, true, label, cb)
-				.orTimeout(ClaudeBuildClient.REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.orTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 				.exceptionallyCompose(err -> {
-					if (!ClaudeBuildClient.isStreamFailure(err)) return CompletableFuture.failedFuture(err);
+					if (!ProviderSupport.isStreamFailure(err)) return CompletableFuture.failedFuture(err);
 					cb.onProgress("Retrying without streaming", "The live stream stalled, waiting for the full plan...", 0, 0, null);
 					return send(config, context, userPrompt, apiKey, false, label, cb);
 				});
@@ -73,7 +75,7 @@ public class GeminiBuildClient implements BuildModelClient {
 		String model = URLEncoder.encode(config.model, StandardCharsets.UTF_8);
 		URI uri = URI.create(API_BASE + model + (stream ? ":streamGenerateContent?alt=sse" : ":generateContent"));
 		HttpRequest request = HttpRequest.newBuilder(uri)
-				.timeout(Duration.ofSeconds(ClaudeBuildClient.REQUEST_TIMEOUT_SECONDS))
+				.timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
 				.header("content-type", "application/json")
 				.header("x-goog-api-key", apiKey)
 				.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(buildRequestPayload(config, context, userPrompt))))
@@ -84,17 +86,17 @@ public class GeminiBuildClient implements BuildModelClient {
 					try (Stream<String> lines = response.body()) {
 						if (response.statusCode() < 200 || response.statusCode() >= 300) {
 							String errBody = lines.limit(40).reduce("", (a, b) -> a + b.trim());
-							return ClaudeBuildClient.fail(label + " API HTTP " + response.statusCode() + ": "
-									+ ClaudeBuildClient.truncate(apiErrorMessage(errBody).orElse(errBody), 280));
+							return ProviderSupport.fail(label + " API HTTP " + response.statusCode() + ": "
+									+ ProviderSupport.truncate(apiErrorMessage(errBody).orElse(errBody), 280));
 						}
 						StreamResult result = parseStream(lines, label, cb);
 						String problem = describeFailure(result, label, outputTokens(config));
-						if (problem != null) return ClaudeBuildClient.fail(problem);
+						if (problem != null) return ProviderSupport.fail(problem);
 						String text = result.text().trim();
 						cb.onProgress("Compiling blueprint", result.detectedName() != null ? result.detectedName() : "Parsing JSON...",
 								text.length(), result.opsDetected(), result.detectedName());
 						return CompletableFuture.completedFuture(BuildPlan.fromProviderResponse(text, config.maxBlocks,
-								Math.max(10, config.scanRadius + 3), label, null));
+								config.buildRadius(), label, null));
 					}
 				});
 	}
@@ -127,12 +129,10 @@ public class GeminiBuildClient implements BuildModelClient {
 	 * reads an sse stream ({@code data: {...}} lines) or a plain generateContent json body.
 	 */
 	static StreamResult parseStream(Stream<String> lines, String label, ProgressListener cb) {
-		StringBuilder text = new StringBuilder();
+		ProviderSupport.PlanText plan = new ProviderSupport.PlanText();
 		StringBuilder thinking = new StringBuilder();
 		String finishReason = "unknown";
 		String errorMessage = null;
-		String detectedName = null;
-		int opsDetected = 0;
 		int events = 0;
 		int unreadable = 0;
 		boolean connected = false;
@@ -190,16 +190,10 @@ public class GeminiBuildClient implements BuildModelClient {
 				boolean thought = part.has("thought") && part.get("thought").isJsonPrimitive() && part.get("thought").getAsBoolean();
 				if (thought) {
 					thinking.append(chunk);
-					cb.onProgress(label + " is thinking", ClaudeBuildClient.lastLineSnippet(thinking, 38),
-							thinking.length(), opsDetected, detectedName);
+					cb.onProgress(label + " is thinking", ProviderSupport.lastLineSnippet(thinking, 38),
+							thinking.length(), plan.ops(), plan.name());
 				} else {
-					text.append(chunk);
-					String current = text.toString();
-					if (detectedName == null) detectedName = ClaudeBuildClient.extractFirstName(current);
-					opsDetected = ClaudeBuildClient.countMatches(ClaudeBuildClient.OP_TYPE_PATTERN, current);
-					String detail = (detectedName != null ? "\"" + detectedName + "\"" : "Writing ops")
-							+ (opsDetected > 0 ? " (" + opsDetected + " ops)" : "");
-					cb.onProgress("Designing blueprint", detail, text.length(), opsDetected, detectedName);
+					plan.append(chunk, cb);
 				}
 			}
 		}
@@ -207,14 +201,14 @@ public class GeminiBuildClient implements BuildModelClient {
 		if (errorMessage == null && events == 0 && unreadable > 0) {
 			errorMessage = "the response could not be read (" + unreadable + " unreadable chunks)";
 		}
-		return new StreamResult(text.toString(), thinking.length(), opsDetected, detectedName, finishReason, errorMessage, events);
+		return new StreamResult(plan.text.toString(), thinking.length(), plan.ops(), plan.name(), finishReason, errorMessage, events);
 	}
 
 	JsonObject buildRequestPayload(SightbuildConfig config, BuildContext context, String userPrompt) {
 		JsonObject root = new JsonObject();
 
 		JsonObject system = new JsonObject();
-		system.add("parts", textParts(ClaudeBuildClient.systemPrompt(context)));
+		system.add("parts", textParts(BuildPrompt.system(context)));
 		root.add("systemInstruction", system);
 
 		JsonArray parts = new JsonArray();
@@ -227,7 +221,7 @@ public class GeminiBuildClient implements BuildModelClient {
 			parts.add(imagePart);
 		}
 		JsonObject textPart = new JsonObject();
-		textPart.addProperty("text", context.toPromptText(userPrompt, config.maxBlocks));
+		textPart.addProperty("text", BuildPrompt.user(context, userPrompt, config.maxBlocks));
 		parts.add(textPart);
 
 		JsonObject user = new JsonObject();
@@ -285,14 +279,5 @@ public class GeminiBuildClient implements BuildModelClient {
 		JsonArray arr = evt.getAsJsonArray("candidates");
 		if (arr.isEmpty() || !arr.get(0).isJsonObject()) return null;
 		return arr.get(0).getAsJsonObject();
-	}
-
-	private static JsonObject obj(JsonObject o, String key) {
-		return o.has(key) && o.get(key).isJsonObject() ? o.getAsJsonObject(key) : null;
-	}
-
-	private static String str(JsonObject o, String key) {
-		if (o == null || !o.has(key) || !o.get(key).isJsonPrimitive()) return "";
-		return o.get(key).getAsString();
 	}
 }

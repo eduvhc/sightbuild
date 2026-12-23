@@ -83,6 +83,11 @@ public class SightbuildConfig {
 		return value != null && value.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}");
 	}
 
+	/** how far from the anchor a plan may place blocks, and the survival placement space the model is shown. */
+	public int buildRadius() {
+		return Math.max(10, scanRadius + 3);
+	}
+
 	/** the configured effort when it is a known level, otherwise blank (send nothing). */
 	public String effortLevel() {
 		String e = effort == null ? "" : effort.trim().toLowerCase();

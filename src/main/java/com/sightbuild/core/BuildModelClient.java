@@ -8,6 +8,9 @@ import java.util.concurrent.CompletableFuture;
  * <p>The returned future completes with the plan, or fails with a message that is safe to show in chat.
  */
 public interface BuildModelClient {
+	/** long enough for a high-effort plan, short enough that a dead stream gives up. */
+	int REQUEST_TIMEOUT_SECONDS = 900;
+
 	final class UnusablePlanException extends IllegalStateException {
 		private final GenerationUsage usage;
 
