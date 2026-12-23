@@ -86,6 +86,10 @@ public class SightbuildClient implements ClientModInitializer {
 		return survivalBuilder.active() ? survivalBuilder.focus() : null;
 	}
 
+	static boolean isBuilding() {
+		return survivalBuilder.active();
+	}
+
 	/** the survival builder is mining a block, so vanilla must not abort it while the attack key is up. */
 	public static boolean isDigging() {
 		return survivalBuilder.digging();
@@ -398,7 +402,7 @@ public class SightbuildClient implements ClientModInitializer {
 	 *
 	 * @param designedBy the model's display name, shown in chat and the hud so recordings label themselves; blank for the demo
 	 */
-	private static String applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
+	static String applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
 			GenerationUsage usage, SightbuildConfig settings) {
 		boolean strictSurvival = ctx.survivalSite() != null;
 		BuildPlan.CompiledPlan compiled = plan.compile(settings.maxBlocks + (strictSurvival ? 1 : 0),

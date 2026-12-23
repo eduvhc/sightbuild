@@ -97,9 +97,21 @@ public class ActiveBlueprint {
 		return state.hasBlockEntity() || state.getDestroySpeed(level, pos) < 0 || !state.getFluidState().isEmpty();
 	}
 
-	/** whether a cell already holds what the plan wants there; a cell to empty counts once only air or fluid is left. */
+	/** whether a cell holds the planned block, in any state; a cell to empty counts once only air or fluid is left. */
 	static boolean done(BlockState actual, BlockState expected) {
-		return expected.isAir() ? actual.isAir() || !actual.getFluidState().isEmpty() : actual.getBlock() == expected.getBlock();
+		return expected.isAir() ? actual.isAir() || !actual.getFluidState().isEmpty()
+				: actual.getBlock() == expected.getBlock() || grown(actual, expected);
+	}
+
+	/** whether a cell holds exactly the planned state, as the survival builder needs before it moves on. */
+	static boolean exact(BlockState actual, BlockState expected) {
+		return expected.isAir() ? actual.isAir() || !actual.getFluidState().isEmpty()
+				: actual.equals(expected) || grown(actual, expected);
+	}
+
+	/** grass spreads onto placed dirt on its own, so planned dirt that greened over is finished, not wrong. */
+	private static boolean grown(BlockState actual, BlockState expected) {
+		return expected.is(Blocks.DIRT) && actual.is(Blocks.GRASS_BLOCK);
 	}
 
 	/** cells this blueprint empties. */
@@ -115,7 +127,7 @@ public class ActiveBlueprint {
 			BlockState expected = entry.getValue();
 			if (level.hasChunkAt(entry.getKey())) {
 				BlockState actual = level.getBlockState(entry.getKey());
-				if (expected.isAir() ? actual.isAir() : actual.equals(expected)) continue;
+				if (exact(actual, expected)) continue;
 			}
 			remaining.put(entry.getKey(), expected);
 			if (!expected.isAir()) required.merge(BuiltInRegistries.BLOCK.getKey(expected.getBlock()).toString(), 1, Integer::sum);

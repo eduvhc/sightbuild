@@ -92,7 +92,9 @@ Dug blocks drop as usual, but plans never count on them.
 During automatic construction, the builder first mines reachable cells the plan empties or
 replaces, highest first so sand and gravel do not fall into the work, using the fastest tool in your
 inventory that still harvests the block and skipping tools one use from breaking. It then places
-reachable blocks nearest the player's current view, with the crosshair taking priority. It recalculates the order as the player looks around.
+reachable blocks lowest layer first and farthest first, so a placed block never hides the support of one
+behind it, with the block under the crosshair taking priority. It recalculates the order every placement.
+Planned dirt that grass has since spread over counts as done.
 The next suggested placement turns green and the HUD shows its direction and distance when
 the player needs to move or look elsewhere.
 
@@ -187,7 +189,26 @@ gradle test build --no-daemon
 
 The built JAR is written to `build/libs/sightbuild-<version>.jar`.
 
-Run `gradle runClientGameTest` to check that a blueprint from one world cannot be used in another.
+Run `gradle runClientGameTest` to play the client game tests in a game window. They check that a blueprint
+from one world cannot be used in another, and renovate a prepared site end to end: in Survival on a real
+dedicated server, mining with the player's own tools through the network, and in Creative on an integrated
+server. They also check the `EXISTING` scan and the HUD's progress count.
+
+To run them with no window, `headless/` has an image with Xvfb and Mesa's software Vulkan renderer. Minecraft's
+Linux natives are x86_64 only, so on Apple silicon the image runs under emulation:
+
+```bash
+docker build --platform linux/amd64 -t sightbuild-gametest headless
+docker run --rm --platform linux/amd64 -v "$PWD":/src -v sightbuild-gradle:/gradle sightbuild-gametest
+```
+
+It copies the checkout so the host's build stays untouched, and writes the game log and the tests' screenshots
+to `build/headless/`. Accepting the Minecraft EULA for the test server is set in `build.gradle`.
+
+`gradle runRenovationEval -PevalArgs="--models chatgpt,claude-code --samples 1"` asks each model to improve a
+plain cobblestone hut with a flat roof, measures whether the plan kept the hut, replaced the roof, terraformed
+with blended slopes and textured the yard without touching the chest, and renders each result to
+`eval-output/renovation/`. It calls the real providers, so it is never part of `gradle test`.
 
 ---
 

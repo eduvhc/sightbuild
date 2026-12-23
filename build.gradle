@@ -36,6 +36,7 @@ fabricApi {
 		modId = "sightbuild_gametest"
 		enableGameTests = false
 		enableClientGameTests = true
+		eula = true
 	}
 }
 
@@ -73,6 +74,18 @@ tasks.register('runEval', JavaExec) {
 	mainClass = 'com.sightbuild.eval.EvalRunner'
 	workingDir = projectDir
 	systemProperty 'sightbuild.version', project.version.toString()
+	systemProperty 'sightbuild.evalArgs', providers.gradleProperty('evalArgs').getOrElse('')
+	systemProperty 'java.awt.headless', 'true'
+}
+
+// live renovation check: asks each model to improve an existing hut and measures the plan; never part of `gradle test`
+// usage: gradle runRenovationEval -PevalArgs="--models chatgpt,claude-code --samples 1"
+tasks.register('runRenovationEval', JavaExec) {
+	group = 'verification'
+	description = 'Asks each model to renovate a plain hut and checks it kept, dug, replaced and terraformed.'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.sightbuild.eval.RenovationEval'
+	workingDir = projectDir
 	systemProperty 'sightbuild.evalArgs', providers.gradleProperty('evalArgs').getOrElse('')
 	systemProperty 'java.awt.headless', 'true'
 }

@@ -84,15 +84,10 @@ final class SurvivalBuilder {
 		return inspect(client, plan, work -> {}).error();
 	}
 
-	/** whether a cell is finished: the planned block stands there, or a cell to empty holds only air or fluid. */
-	private static boolean finished(BlockState actual, BlockState expected) {
-		return expected.isAir() ? actual.isAir() || !actual.getFluidState().isEmpty() : actual.equals(expected);
-	}
-
 	/** whether the block in a cell must be mined first: anything in a cell to empty, or a solid block where another goes. */
 	static boolean needsDig(BlockState actual, BlockState expected) {
 		if (actual.isAir() || !actual.getFluidState().isEmpty()) return false;
-		return expected.isAir() || (!actual.equals(expected) && !actual.canBeReplaced());
+		return expected.isAir() || (!ActiveBlueprint.exact(actual, expected) && !actual.canBeReplaced());
 	}
 
 	private static Validation inspect(Minecraft client, ActiveBlueprint plan, Consumer<Work> onRemaining) {
@@ -108,7 +103,7 @@ final class SurvivalBuilder {
 			}
 			BlockState expected = entry.getValue();
 			BlockState actual = client.level.getBlockState(pos);
-			if (finished(actual, expected)) continue;
+			if (ActiveBlueprint.exact(actual, expected)) continue;
 			boolean dig = needsDig(actual, expected);
 			if (dig) {
 				String name = actual.getBlock().getName().getString();
@@ -187,7 +182,11 @@ final class SurvivalBuilder {
 			continueDigging(client);
 			return;
 		}
-		reachable.sort((first, second) -> first.priority().compareTo(second.priority()));
+		// the crosshair's block first, then the lowest layer, farthest first, so a placed block never hides the
+		// support face of one still to place behind it
+		reachable.sort(java.util.Comparator.comparing((Candidate c) -> !c.priority().crosshair())
+				.thenComparingInt(c -> c.pos().getY())
+				.thenComparing(c -> -c.priority().distanceSquared()));
 		for (Candidate candidate : reachable) {
 			BlockPos pos = candidate.pos();
 			BlockState expected = candidate.state();
@@ -226,7 +225,7 @@ final class SurvivalBuilder {
 		if (!active() || level != world || pending == null || sequence < pendingSequence) return;
 		BlockPos pos = pending;
 		pending = null;
-		if (!world.getBlockState(pos).equals(blueprint.blocks.get(pos))) {
+		if (!ActiveBlueprint.exact(world.getBlockState(pos), blueprint.blocks.get(pos))) {
 			pause(client, "Server declined the placement at " + pos.toShortString() + ".");
 			return;
 		}
@@ -369,7 +368,7 @@ final class SurvivalBuilder {
 			BlockPos pos = entry.getKey();
 			BlockState expected = entry.getValue();
 			BlockState actual = level.getBlockState(pos);
-			if (finished(actual, expected)) continue;
+			if (ActiveBlueprint.exact(actual, expected)) continue;
 			PlacementPriority priority = PlacementPriority.at(eye, look, null, pos);
 			if (priority.distanceSquared() < nearestDistance) {
 				nearest = pos;

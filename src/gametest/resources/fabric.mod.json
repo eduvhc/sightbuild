@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "environment": "client",
   "entrypoints": {
-    "fabric-client-gametest": ["com.sightbuild.client.BlueprintWorldGameTest"]
+    "fabric-client-gametest": ["com.sightbuild.client.BlueprintWorldGameTest", "com.sightbuild.client.RenovationGameTest"]
   },
   "depends": {
     "sightbuild": "*",

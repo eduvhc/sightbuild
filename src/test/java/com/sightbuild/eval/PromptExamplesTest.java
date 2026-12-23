@@ -54,6 +54,15 @@ class PromptExamplesTest {
 	}
 
 	@Test
+	void example3RenovationMeetsTheRenovationEvalBar() {
+		Terrain hut = RenovationEval.hut();
+		BuildPlan plan = plan(example("EXAMPLE 3"));
+		var compiled = plan.compile(1024, 10, RenovationEval.context(hut)::groundAt);
+		RenovationEval.Metrics m = RenovationEval.measure(plan, compiled, hut);
+		assertTrue(m.passes(), m.toString());
+	}
+
+	@Test
 	void example2BridgeCrossesWithArchesAndTexture() {
 		Scenario sc = Scenarios.bridgeNs();
 		ScoreReport r = VoxelScorer.score(sc, plan(example("EXAMPLE 2")), 1024, 10);

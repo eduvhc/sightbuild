@@ -141,9 +141,9 @@ public final class BlueprintRenderer {
 
 		String buildHint = buildTargetHint(client, blueprint);
 		String targetHint = buildHint != null ? buildHint : findLookedAtHint(client, blueprint);
-		String stats = progress.placed() + " / " + progress.total() + " blocks (" + pct + "%)";
+		String stats = progress.placed() + " / " + progress.total() + " cells (" + pct + "%)";
 		if (progress.wrong() > 0) {
-			stats += "  [" + progress.wrong() + " wrong]";
+			stats += "  [" + progress.wrong() + " to dig]";
 		}
 		int contentWidth = Math.max(font.width(blueprint.name), font.width(stats));
 		contentWidth = Math.max(contentWidth, font.width(blueprint.designedBy));
