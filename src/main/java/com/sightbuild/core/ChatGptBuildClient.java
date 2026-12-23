@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /** Uses the player's ChatGPT sign-in through the locally installed Codex CLI. */
@@ -47,8 +48,9 @@ final class ChatGptBuildClient implements BuildModelClient {
 				}
 				arguments.add("-");
 				progress.onProgress("Waiting for ChatGPT", model, 0, 0, "");
-				if (LocalModelProcess.run(executable, arguments, directory, input, status,
-						CREDENTIAL_ENV, false, 240) != 0 || !Files.isRegularFile(response)) {
+				Events events = new Events(progress);
+				if (LocalModelProcess.run(executable, arguments, directory, input, status, CREDENTIAL_ENV, false,
+						REQUEST_TIMEOUT_SECONDS, events::accept) != 0 || !Files.isRegularFile(response)) {
 					LocalCli.forget(LocalCli.Tool.CODEX);
 					throw new IllegalStateException("Codex could not complete the request. Check your ChatGPT sign-in and usage in Codex.");
 				}
@@ -80,6 +82,42 @@ final class ChatGptBuildClient implements BuildModelClient {
 		}
 		LocalCli.remember(LocalCli.Tool.CODEX, configured, executable);
 		return executable;
+	}
+
+	/** turns codex's --json events into hud progress: its reasoning summaries, then the finished plan. */
+	static final class Events {
+		private final ProgressListener cb;
+		private final StringBuilder thinking = new StringBuilder();
+
+		Events(ProgressListener cb) {
+			this.cb = cb;
+		}
+
+		void accept(String line) {
+			JsonObject event = JsonParser.parseString(line).getAsJsonObject();
+			String type = ProviderSupport.str(event, "type");
+			if ("turn.started".equals(type)) {
+				cb.onProgress("Connected to ChatGPT", "Waiting for first tokens...", 0, 0, null);
+				return;
+			}
+			JsonObject item = ProviderSupport.obj(event, "item");
+			if (!type.startsWith("item.") || item == null) return;
+			String text = ProviderSupport.str(item, "text");
+			switch (ProviderSupport.str(item, "type")) {
+				case "reasoning" -> {
+					if (text.isBlank()) return;
+					thinking.setLength(0);
+					thinking.append(text);
+					cb.onProgress("ChatGPT is thinking", ProviderSupport.lastLineSnippet(thinking, 38),
+							thinking.length(), 0, null);
+				}
+				case "agent_message" -> {
+					if (!"item.completed".equals(type)) return;
+					new ProviderSupport.PlanText().append(text, cb);
+				}
+				default -> {}
+			}
+		}
 	}
 
 	static GenerationUsage readUsage(String events, String model) {
