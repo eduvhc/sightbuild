@@ -132,7 +132,7 @@ class ModelProvidersTest {
 		Files.writeString(file, "{\"model\":\"claude-opus-5-5\",\"maxTokens\":16384}");
 		SightbuildConfig config = SightbuildConfig.load(file);
 		assertEquals(SightbuildConfig.DEFAULT_MAX_TOKENS, config.maxTokens);
-		assertEquals("high", config.effortLevel());
+		assertEquals(SightbuildConfig.DEFAULT_EFFORT, config.effortLevel());
 		assertTrue(Files.readString(file).contains("\"maxTokens\": " + SightbuildConfig.DEFAULT_MAX_TOKENS));
 	}
 

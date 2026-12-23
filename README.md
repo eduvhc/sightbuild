@@ -62,8 +62,9 @@ Use `/sightbuild provider chatgpt` for the ChatGPT account signed into Codex, or
 
 Use `/sightbuild model gpt-6.2-sol` with ChatGPT or `/sightbuild model haiku` with
 Claude Code. Each provider remembers its own model. Run `/sightbuild model` to see
-the current choice. The blueprint HUD and `/sightbuild status` show the generating
-model and provider-reported input and output tokens for the completed request.
+the current choice. The blueprint HUD shows the model's progress while it thinks and writes, and the HUD and
+`/sightbuild status` show the generating model and provider-reported input and output tokens
+for the completed request. The CLI and its sign-in are checked once per game session.
 
 These modes use locally installed CLIs to send the prompt, terrain scan, and inventory
 counts to the selected provider. They use text context without screenshots and need no
@@ -83,7 +84,8 @@ in the main inventory and hotbar. The complete scanned placement area identifies
 blocks at every height, so the design uses existing terrain without replacing it. The model
 chooses from the available lighting items and omits lighting if none are owned. If the first
 plan conflicts with the terrain or inventory, SightBuild requests one revised design before
-rejecting it. Common full building blocks, standing torches and standing lanterns are
+rejecting it. A plan that overlaps only a few existing full solid blocks, such as a floor sunk one
+block into a slope, keeps those blocks in place instead of waiting for a second design. Common full building blocks, standing torches and standing lanterns are
 supported for automatic placement, with no assumed crafting or gathering.
 
 During automatic placement, the builder chooses reachable blocks nearest the player's current
@@ -117,7 +119,7 @@ server where automated placement is allowed.
 | `/sightbuild geminikey <key>` | Saves your Gemini API key to `config/sightbuild.json` |
 | `/sightbuild provider <chatgpt\|claude>` | Selects the signed-in local CLI provider |
 | `/sightbuild model <name>` | Chooses a model for the selected provider by alias or full ID |
-| `/sightbuild effort <level>` | Sets reasoning effort for every model: `low`, `medium`, `high` (default), `xhigh` or `max` (Gemini uses `xhigh` for `max`) |
+| `/sightbuild effort <level>` | Sets reasoning effort for every model: `low`, `medium` (default), `high`, `xhigh` or `max` (Gemini uses `xhigh` for `max`) |
 | `/sightbuild vision <on\|off>` | Toggles screenshots for direct API providers |
 | `/sightbuild maxblocks <n>` | Sets maximum block budget (16 to 4096, default 1024) |
 
@@ -147,7 +149,7 @@ You pay your provider directly for every build. Each request sends a system prom
 | Fable 5.2 | $8 / $40 | ~$0.30 | ~$0.30–1.00 |
 | Gemini 4 Neon | $3 / $15 | ~$0.14 | ~$0.15–0.45 |
 
-Lowering `/sightbuild effort` cuts thinking, which makes builds cheaper and faster. Smaller builds cost less too.
+Thinking is most of a build's time, so the default effort is `medium`. `/sightbuild effort high` thinks longer for more detailed builds, and `low` is faster still. Smaller builds cost less too.
 
 ---
 
