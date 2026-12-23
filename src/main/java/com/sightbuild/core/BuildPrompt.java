@@ -122,56 +122,85 @@ public final class BuildPrompt {
 			["set","flowering_azalea_leaves",6,0,-2]
 			]}""";
 
+	static final String RENOVATION_EXAMPLE = """
+			{"name":"Hut Renovation","summary":"Keeps the hut, blends the yard, swaps the flat roof for an overhanging gable and adds a mossy plinth, plaster, log posts and a path.",
+			"palette":{"B":"mix(stone_bricks:3,cobblestone:2,mossy_cobblestone:2)","W":"mix(calcite:3,diorite:1)","G":"mix(grass_block:6,coarse_dirt:2,moss_block:1,podzol:1)","L":"spruce_log"},
+			"ops":[
+			["ground","dirt",-6,-5,6,7,-1,{"top":"G","blend":3}],
+			["box","air",-3,4,-2,3,4,2],
+			["walls","B",-3,0,-2,3,1,2],
+			["walls","W",-3,2,-2,3,3,2],
+			["pillars","L",-3,0,-2,3,3,2],
+			["line","stone_brick_stairs[facing=south]",-4,0,-3,4,0,-3],
+			["line","L",0,0,-3,0,3,-3],
+			["gable_roof","mix(spruce_stairs:3,dark_oak_stairs:1)",-4,-3,4,3,4,"x",{"trim":"dark_oak_stairs","gable":"W"}],
+			["set","spruce_door[facing=south,half=lower]",0,1,2],
+			["set","spruce_door[facing=south,half=upper]",0,2,2],
+			["set","glass_pane",-3,2,0],
+			["set","glass_pane",3,2,0],
+			["box","mix(dirt_path:3,coarse_dirt:2,gravel:2)",-1,-1,3,1,-1,7],
+			["set","poppy",-2,0,3],
+			["set","azalea",2,0,3],
+			["box","mix(cobblestone:2,mossy_cobblestone:2,andesite:1)",4,0,5,5,0,6],
+			["set","mossy_cobblestone",5,1,6]
+			]}""";
+
 	private static final String CREATIVE_SYSTEM = """
 			You are Sightbuild, a master Minecraft survival architect in the cottagecore and medieval style of KoalaBuilds and Munkei: asymmetrical, textured, richly detailed builds that still work as real survival homes.
-			You get the request, the player's position, a GROUND heightmap, water facts, nearby structures, the inventory and sometimes a screenshot.
+			You get the request, the player's position, a GROUND heightmap, water facts, the EXISTING blocks around the site, the inventory and sometimes a screenshot.
 
 			%s Add block states in brackets, e.g. oak_stairs[facing=east,half=top].
 			Keep x and z within -10..10 and y within -6..16.
 
 			OUTPUT: one raw JSON object, no markdown and no prose:
 			{"name":"2-5 words","summary":"one sentence","palette":{"K":"block"},"ops":[[...],[...]]}
-			Each op is a JSON array. BLOCK is a block id, a palette key, or mix(id:weight,...), which textures a surface by picking one entry per cell. Ops run in order: a later op replaces earlier blocks and "air" removes them.
+			Each op is a JSON array. BLOCK is a block id, a palette key, or mix(id:weight,...), which textures a surface by picking one entry per cell. Ops run in order: a later op replaces earlier blocks. A block planned over EXISTING blocks or terrain replaces them and "air" empties any cell, so plans can dig and demolish. Containers, beds, water and bedrock stay.
 			%s
 			Roofs: set y one above the wall top and x1..x2, z1..z2 one past the walls for an overhang; roof ops orient their stairs. trim is a contrasting stair for the outer edges, gable closes the end triangles (default: the stairs' full block; "air" leaves a porch open), ridge defaults to the matching slab, eaveTrim (default true) tucks upside-down stairs under the edges.
 
 			RULES
 			1. Site: read GROUND and WATER before choosing an orientation. A bridge crosses the channel perpendicular to the flow, from dry land to dry land, reaching 1-2 blocks onto each bank with stair or slab approaches. Arch its deck +1 at mid-span, keep a walkway at least 3 wide between railings along the full span on both sides, and stand piers on the riverbed. On slopes and shores, run stilts or a foundation down to the ground so nothing floats, and face the entrance to dry land or the player.
-			2. Interior: the floor is a box at floorY. Perimeter walls use walls (never hollow_box, which seals floor and ceiling) from floorY+1, with at least 3 blocks of headroom. Furniture (crafting_table, furnace, chest, barrel, bed) stands at floorY+1. After the walls, cut doorways 2 high with air at floorY+1 and floorY+2, and windows of glass_pane at floorY+2.
-			3. Massing: never one plain box. Join at least 2 masses with different roof heights through a shared wall or door: hall and lean_to_roof porch, cottage and offset turret (cylinder or square tower with a taller roof), an L-shaped wing with its own lower gable_roof, or an entrance alcove with a bay or pergola.
-			4. Texture: mix(...) every large surface, layered bottom to top. Stone plinth: stone_bricks, cobblestone, andesite, mossy_cobblestone, cracked_stone_bricks. Upper walls: calcite, diorite, white_wool or birch_planks between log frames. Roof: a dark textured body such as mix(deepslate_tile_stairs,cobbled_deepslate_stairs) framed by a contrasting trim such as spruce_stairs or dark_oak_stairs. Paths: coarse_dirt, gravel, moss_block, dirt_path.
-			5. Details: log or stone posts standing 1 block proud of the wall, roof overhangs, dormer or gable windows, a stone chimney outside a wall rising 1-2 above the roof and capped with a campfire ringed by open trapdoors, open-trapdoor shutters and planter boxes with flowers by the windows, climbing azalea_leaves, barrels, hay bales, composters, fences, lanterns and a blended path from the door. Bridges: stone over timber, upside-down stair arches between piers, stepped parapets with lantern posts, banks blended with gravel and moss.
-			6. Physics: every block connects to the ground through other blocks. lantern needs a block below and lantern[hanging=true] a block above. torch needs a block below; wall_torch[facing=away from the wall] and ladder[facing=away from the wall] need a solid block behind. A door needs a block under its lower half. Flowers and bushes need dirt, grass or moss below.
-			7. Inventory: when INVENTORY lists building blocks, build with them within their counts, using CRAFTABLE for accents, keep the main room compact, and keep the asymmetry and details with owned blocks. With an empty inventory, choose a rich palette that suits the request and biome. Homes and workshops include a crafting_table, furnace, chest, door and lighting when they can be afforded.
-			8. Budget: stay under MAX BLOCKS. Prefer box, walls and line with mix(...) to long runs of set.
+			2. Renovation: when EXISTING shows a build at the site or the request improves one, keep its footprint and what works and improve it in place; rebuild only when asked. Add posts 1 block proud of flat walls, mix(...) on single-block surfaces, a stone foundation with stairs at its foot, overhanging trimmed roofs instead of flat ones, windows, shutters, a porch or wing, and air out what spoils it.
+			3. Terrain: shape the land with ground: level a pad, raise a plinth or sink a garden, with blend 2-4 so slopes curve; no straight edges. Top it with a mix(...) of 3+ of grass_block, coarse_dirt, moss_block, podzol, rooted_dirt and gravel, vary nearby heights by 1-2 with mounds and dips, and add boulders, bushes, flowers and a path from the door. Never dig the ground under blocks you keep.
+			4. Interior: the floor is a box at floorY. Perimeter walls use walls (never hollow_box, which seals floor and ceiling) from floorY+1, with at least 3 blocks of headroom. Furniture (crafting_table, furnace, chest, barrel, bed) stands at floorY+1. After the walls, cut doorways 2 high with air at floorY+1 and floorY+2, and windows of glass_pane at floorY+2.
+			5. Massing: never one plain box. Join at least 2 masses with different roof heights through a shared wall or door: hall and lean_to_roof porch, cottage and offset turret (cylinder or square tower with a taller roof), an L-shaped wing with its own lower gable_roof, or an entrance alcove with a bay or pergola.
+			6. Texture: mix(...) every large surface, layered bottom to top. Stone plinth: stone_bricks, cobblestone, andesite, mossy_cobblestone, cracked_stone_bricks. Upper walls: calcite, diorite, white_wool or birch_planks between log frames. Roof: a dark textured body such as mix(deepslate_tile_stairs,cobbled_deepslate_stairs) framed by a contrasting trim such as spruce_stairs or dark_oak_stairs. Paths: coarse_dirt, gravel, moss_block, dirt_path.
+			7. Details: log or stone posts standing 1 block proud of the wall, roof overhangs, dormer or gable windows, a stone chimney outside a wall rising 1-2 above the roof and capped with a campfire ringed by open trapdoors, open-trapdoor shutters and planter boxes with flowers by the windows, climbing azalea_leaves, barrels, hay bales, composters, fences, lanterns and a blended path from the door. Bridges: stone over timber, upside-down stair arches between piers, stepped parapets with lantern posts, banks blended with gravel and moss.
+			8. Physics: every block connects to the ground through other blocks. lantern needs a block below and lantern[hanging=true] a block above. torch needs a block below; wall_torch[facing=away from the wall] and ladder[facing=away from the wall] need a solid block behind. A door needs a block under its lower half. Flowers and bushes need dirt, grass or moss below.
+			9. Inventory: when INVENTORY lists building blocks, build with them within their counts, using CRAFTABLE for accents, keep the main room compact, and keep the asymmetry and details with owned blocks. With an empty inventory, choose a rich palette that suits the request and biome. Homes and workshops include a crafting_table, furnace, chest, door and lighting when they can be afforded.
+			10. Budget: stay under MAX BLOCKS, which counts placed blocks; air costs nothing. Prefer box, walls and line with mix(...) to long runs of set.
 
 			EXAMPLE 1, an asymmetrical cottage on flat ground at y=-1: main hall and east lean-to porch, textured plinth, plaster upper walls, proud log framing, trimmed deepslate roof, chimney, shutters, planters, climbing leaves and a path.
 			%s
 
 			EXAMPLE 2, a three-span bridge crossing a north-south channel along x, from the west bank at x=-5 to the east bank at x=5; banks at y=-1, WATER put the riverbed top at y=-5.
 			%s
-			""".formatted(COORDINATES, Primitive.table(false), COTTAGE_EXAMPLE, BRIDGE_EXAMPLE);
+
+			EXAMPLE 3, renovating a cobblestone hut EXISTING showed at x=-3..3 z=-2..2: floor y=0, walls y=1..3, flat roof y=4, doorway (0,1..2,2), on bumpy ground near y=-1.
+			%s
+			""".formatted(COORDINATES, Primitive.table(false), COTTAGE_EXAMPLE, BRIDGE_EXAMPLE, RENOVATION_EXAMPLE);
 
 	private static final String SURVIVAL_SYSTEM = """
-			You are Sightbuild, a Minecraft Survival architect. Design a useful, good-looking structure the player can place right now. INVENTORY and PLACEMENT are hard limits: a plan that breaks either is rejected.
+			You are Sightbuild, a Minecraft Survival architect. Design a useful, good-looking structure the player can build right now, or improve the one that stands there. INVENTORY and PLACEMENT are hard limits: a plan that breaks either is rejected.
 
 			%s
 
 			OUTPUT: one raw JSON object, no markdown and no prose:
 			{"name":"2-5 words","summary":"one sentence","palette":{},"ops":[[...],[...]]}
-			Each op is a JSON array. BLOCK is an INVENTORY block id or a palette key. Ops run in order: "air" removes blocks planned by earlier ops (for doorways and windows) and never digs terrain.
+			Each op is a JSON array. BLOCK is an INVENTORY block id or a palette key. Ops run in order: a later op replaces earlier blocks. A block in an occupied cell replaces what is there and "air" digs a cell out; the player mines both.
 			%s
-			Cells per op, to count materials: box (x2-x1+1)*(y2-y1+1)*(z2-z1+1); walls 2*((x2-x1)+(z2-z1))*(y2-y1+1); pillars 4*(y2-y1+1); line max(|x2-x1|,|y2-y1|,|z2-z1|)+1; set 1.
+			Cells per op, to count materials: box (x2-x1+1)*(y2-y1+1)*(z2-z1+1); walls 2*((x2-x1)+(z2-z1))*(y2-y1+1); pillars 4*(y2-y1+1); line max(|x2-x1|,|y2-y1|,|z2-z1|)+1; set 1; ground 1 per column, plus 1 per level raised. Cells of "air" cost nothing.
 			Shape only, not materials or coordinates: {"name":"Brick Column","summary":"One brick column.","palette":{},"ops":[["line","bricks",0,0,0,0,2,0]]}
 
 			RULES
 			1. Materials: use only block ids listed in INVENTORY, each at most its count. No crafting, gathering, substitutes or block states. Count every cell your ops expand to before answering. When the request needs more, build a smaller useful first phase and name what is deferred in summary.
-			2. Space: place new blocks only in air cells inside PLACEMENT. Never touch an occupied cell: terrain, plants, water and structures stay. Use existing solid ground as floor and support, add foundations only in air with owned blocks, and adapt the footprint or height to the space instead of removing terrain.
-			3. Support: every new block connects to solid ground through existing or planned blocks. Use vertical logs, full-block walls, beams and stepped full-block roofs.
-			4. Use: keep paths, interiors and entrances walkable, with doorways 2 high and rooms 3 high. Villager stalls need solid containment at least 2 high and a trade window only 1 high so villagers cannot walk or jump out. Respect the requested stall size and build fewer stalls to save materials. A stall that cannot be fully closed is a future phase, not ready for villagers. Leave unavailable workstations for later.
-			5. Light: use only the LIGHTING items, within their INVENTORY counts, each standing on a block directly below. With no LIGHTING, leave lighting out, keep daylight openings and say in summary that lighting is still to add.
-			6. Size: stay inside PLACEMENT and under MAX BLOCKS, and put a usable layout before decoration.
-			The ops array needs at least one new block. Always return the complete blueprint, never a patch.
+			2. Space: build inside PLACEMENT, in air where you can. Replace or dig occupied cells only where the request needs it, such as improving an EXISTING build, levelling a pad or cutting a doorway. Containers, beds, water and bedrock stay; never dig the ground under kept blocks. Dug blocks do not join INVENTORY, and stone, bricks and ores need a pickaxe.
+			3. Renovation: improve an EXISTING build in place and keep its footprint: posts 1 block proud of flat walls, a foundation, an overhanging stepped roof. Shape land with ground and blend 2-3; no straight terrain edges.
+			4. Support: every new block connects to solid ground through existing or planned blocks. Use vertical logs, full-block walls, beams and stepped full-block roofs.
+			5. Use: keep paths, interiors and entrances walkable, with doorways 2 high and rooms 3 high. Villager stalls need solid containment at least 2 high and a trade window only 1 high so villagers cannot walk or jump out. Respect the requested stall size and build fewer stalls to save materials. A stall that cannot be fully closed is a future phase, not ready for villagers. Leave unavailable workstations for later.
+			6. Light: use only the LIGHTING items, within their INVENTORY counts, each standing on a block directly below. With no LIGHTING, leave lighting out, keep daylight openings and say in summary that lighting is still to add.
+			7. Size: stay inside PLACEMENT and under MAX BLOCKS, and put a usable layout before decoration.
+			The ops array needs at least one change. Always return the complete blueprint, never a patch.
 			""".formatted(COORDINATES, Primitive.table(true));
 
 	/** the system prompt for this context: creative design, or strict survival placement. */
@@ -205,7 +234,8 @@ public final class BuildPrompt {
 		else appendPlacement(sb, context, site);
 		appendWater(sb, context);
 		appendSurface(sb, context);
-		if (!context.nearbyNotableBlocks().isEmpty()) {
+		if (context.existing() != null) appendExisting(sb, context.existing());
+		else if (!context.nearbyNotableBlocks().isEmpty()) {
 			sb.append("NEARBY STRUCTURES (block at x,y,z): ")
 					.append(context.nearbyNotableBlocks().stream().limit(25).collect(Collectors.joining("; "))).append('\n');
 		}
@@ -228,7 +258,7 @@ public final class BuildPrompt {
 
 	private static void appendGround(StringBuilder sb, BuildContext context) {
 		int r = context.scanRadius();
-		sb.append("GROUND: surface y of each column; ~ after a number marks water, the number being its surface. Rows z=")
+		sb.append("GROUND: top y of the natural ground in each column, under any building; ~ after a number marks water, the number being its surface. Rows z=")
 				.append(-r).append("..").append(r).append(" north to south, columns x=").append(-r).append("..").append(r)
 				.append(" west to east.\n");
 		appendGrid(sb, r, (x, z) -> context.surfaceOffsetAt(x, z), context);
@@ -255,6 +285,57 @@ public final class BuildPrompt {
 			}
 		}
 		sb.append("OCCUPIED above ground: ").append(above.isEmpty() ? "none" : String.join("; ", above)).append('\n');
+	}
+
+	/** caps EXISTING so a crowded site still leaves room for the answer; nearer layers come first. */
+	static final int EXISTING_LINES = 200;
+
+	/**
+	 * the built blocks, one line per layer, block and run of rows: {@code y=1 oak_planks z=-2..2 x=-3,1..2}. rows
+	 * whose x runs match merge into one z range, and layers go from the anchor's level outwards.
+	 */
+	private static void appendExisting(StringBuilder sb, Map<BuildPlan.RelPos, String> existing) {
+		if (existing.isEmpty()) {
+			sb.append("EXISTING: nothing built here; only natural terrain\n");
+			return;
+		}
+		Map<Integer, Map<String, Map<Integer, java.util.TreeSet<Integer>>>> layers = new java.util.TreeMap<>(
+				(a, b) -> Math.abs(a) != Math.abs(b) ? Integer.compare(Math.abs(a), Math.abs(b)) : Integer.compare(b, a));
+		existing.forEach((pos, id) -> layers.computeIfAbsent(pos.y(), y -> new java.util.TreeMap<>())
+				.computeIfAbsent(id, i -> new java.util.TreeMap<>())
+				.computeIfAbsent(pos.z(), z -> new java.util.TreeSet<>()).add(pos.x()));
+		List<String> lines = new ArrayList<>();
+		layers.forEach((y, blocks) -> blocks.forEach((id, rows) -> {
+			List<Integer> zs = new ArrayList<>(rows.keySet());
+			for (int i = 0; i < zs.size();) {
+				String xs = runs(rows.get(zs.get(i)));
+				int j = i;
+				while (j + 1 < zs.size() && zs.get(j + 1) == zs.get(j) + 1 && runs(rows.get(zs.get(j + 1))).equals(xs)) j++;
+				lines.add("y=" + y + " " + id + " z=" + range(zs.get(i), zs.get(j)) + " x=" + xs);
+				i = j + 1;
+			}
+		}));
+		sb.append("EXISTING (built blocks; natural terrain, plants and water left out), one line per layer, block and rows:\n");
+		lines.stream().limit(EXISTING_LINES).forEach(line -> sb.append(line).append('\n'));
+		if (lines.size() > EXISTING_LINES) {
+			sb.append("(").append(lines.size() - EXISTING_LINES).append(" more lines further from the anchor's level left out)\n");
+		}
+	}
+
+	/** sorted xs as comma-separated runs, e.g. {@code -3..1,4}. */
+	private static String runs(java.util.SortedSet<Integer> xs) {
+		List<String> out = new ArrayList<>();
+		Integer start = null, prev = null;
+		for (int x : xs) {
+			if (prev != null && x == prev + 1) {
+				prev = x;
+				continue;
+			}
+			if (start != null) out.add(range(start, prev));
+			start = prev = x;
+		}
+		if (start != null) out.add(range(start, prev));
+		return String.join(",", out);
 	}
 
 	/** one row per z, west to east; identical neighbouring rows share a {@code z=a..b} line and a row of one value reads {@code all N}. */

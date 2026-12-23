@@ -7,8 +7,11 @@ import com.google.gson.annotations.SerializedName;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.IntBinaryOperator;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -57,12 +60,18 @@ public class BuildPlan {
 		public Boolean eaveTrim;
 		/** lean_to_roof: the low eave side, "north"|"south"|"east"|"west". */
 		public String facing;
+		/** ground: the surface block of each column; null means the fill block. */
+		public String top;
+		/** ground: how many columns around the area slope back to the existing ground. */
+		public int blend;
 	}
 
+	/** what a plan does: the blocks it places, and the cells it empties of whatever is there now. */
 	public record CompiledPlan(
 			String name,
 			String summary,
 			Map<RelPos, String> blocks,
+			Set<RelPos> removals,
 			Map<String, Integer> requiredBaseBlocks
 	) {
 		public MaterialAudit audit(Map<String, Integer> inventory) {
@@ -116,7 +125,8 @@ public class BuildPlan {
 	static BuildPlan fromProviderResponse(String text, int blockLimit, int radius, String label, GenerationUsage usage) {
 		try {
 			BuildPlan plan = fromJson(text);
-			if (!plan.compile(blockLimit, radius).blocks().isEmpty()) {
+			CompiledPlan compiled = plan.compile(blockLimit, radius);
+			if (!compiled.blocks().isEmpty() || !compiled.removals().isEmpty()) {
 				plan.usage = usage;
 				return plan;
 			}
@@ -137,39 +147,89 @@ public class BuildPlan {
 		return trimmed;
 	}
 
+	/** compiles on flat ground one block below the anchor; see {@link #compile(int, int, IntBinaryOperator)}. */
 	public CompiledPlan compile(int maxBlocks, int maxRadius) {
-		Map<RelPos, String> result = new LinkedHashMap<>();
+		return compile(maxBlocks, maxRadius, (x, z) -> -1);
+	}
+
+	/**
+	 * expands the ops into the cells they set, in order, so a later op replaces an earlier one.
+	 *
+	 * @param ground the existing ground's top y in each column, which {@code ground} ops raise or dig down to
+	 */
+	public CompiledPlan compile(int maxBlocks, int maxRadius, IntBinaryOperator ground) {
+		Canvas canvas = new Canvas(maxBlocks, maxRadius, ground);
 		for (BuildOp op : ops) {
 			Primitive primitive = op == null ? null : Primitive.named(op.type);
 			if (primitive == null) continue;
 			switch (primitive) {
-				case GABLE_ROOF -> drawGableRoof(result, op, maxBlocks, maxRadius);
-				case LEAN_TO_ROOF -> drawLeanToRoof(result, op, maxBlocks, maxRadius);
+				case GABLE_ROOF -> drawGableRoof(canvas, op);
+				case LEAN_TO_ROOF -> drawLeanToRoof(canvas, op);
+				case GROUND -> drawGround(canvas, op);
 				default -> {
 					String state = resolveBlock(op.block);
-					if (state != null && !state.isBlank()) drawSimple(result, primitive, op, state, maxBlocks, maxRadius);
+					if (state != null && !state.isBlank()) drawSimple(canvas, primitive, op, state);
 				}
 			}
 		}
 
+		Map<RelPos, String> blocks = new LinkedHashMap<>();
+		Set<RelPos> removals = new LinkedHashSet<>();
 		Map<String, Integer> required = new LinkedHashMap<>();
-		for (String stateStr : result.values()) {
-			String baseId = baseBlockId(stateStr);
-			required.merge(baseId, 1, Integer::sum);
-		}
-		return new CompiledPlan(name, summary, result, required);
+		canvas.cells.forEach((pos, state) -> {
+			if (state == null) {
+				removals.add(pos);
+				return;
+			}
+			blocks.put(pos, state);
+			required.merge(baseBlockId(state), 1, Integer::sum);
+		});
+		return new CompiledPlan(name, summary, blocks, removals, required);
 	}
 
-	private static void drawSimple(Map<RelPos, String> out, Primitive primitive, BuildOp op, String state, int maxBlocks, int maxRadius) {
+	/**
+	 * the cells a plan sets while it compiles: a block state, or null for a cell that must end up empty. only
+	 * blocks count toward the limit, since emptying a cell costs no material.
+	 */
+	private static final class Canvas {
+		final Map<RelPos, String> cells = new LinkedHashMap<>();
+		final int maxBlocks;
+		final int maxRadius;
+		final IntBinaryOperator ground;
+		int blocks;
+
+		Canvas(int maxBlocks, int maxRadius, IntBinaryOperator ground) {
+			this.maxBlocks = maxBlocks;
+			this.maxRadius = maxRadius;
+			this.ground = ground;
+		}
+
+		boolean inside(int x, int y, int z) {
+			return Math.abs(x) <= maxRadius && Math.abs(z) <= maxRadius && y >= -maxRadius && y <= maxRadius * 2;
+		}
+
+		boolean hasBlock(int x, int y, int z) {
+			return cells.get(new RelPos(x, y, z)) != null;
+		}
+
+		void set(RelPos pos, String state) {
+			boolean wasBlock = cells.get(pos) != null;
+			if (state != null && !wasBlock && blocks >= maxBlocks) return;
+			cells.put(pos, state);
+			blocks += (state != null ? 1 : 0) - (wasBlock ? 1 : 0);
+		}
+	}
+
+	private static void drawSimple(Canvas out, Primitive primitive, BuildOp op, String state) {
 		switch (primitive) {
-			case SET -> putBlock(out, op.x, op.y, op.z, state, maxBlocks, maxRadius);
-			case BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, state, maxBlocks, maxRadius);
-			case HOLLOW_BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, state, maxBlocks, maxRadius);
-			case WALLS -> fillWalls(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
-			case PILLARS -> fillPillars(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
-			case LINE -> drawLine(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state, maxBlocks, maxRadius);
-			case CYLINDER -> drawCylinder(out, op.x, op.y, op.z, op.radius, op.height, op.hollow, state, maxBlocks, maxRadius);
-			case GABLE_ROOF, LEAN_TO_ROOF -> throw new IllegalArgumentException("roofs resolve their own materials");
+			case SET -> putBlock(out, op.x, op.y, op.z, state);
+			case BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, state);
+			case HOLLOW_BOX -> fillBox(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, state);
+			case WALLS -> fillWalls(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
+			case PILLARS -> fillPillars(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
+			case LINE -> drawLine(out, op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
+			case CYLINDER -> drawCylinder(out, op.x, op.y, op.z, op.radius, op.height, op.hollow, state);
+			case GABLE_ROOF, LEAN_TO_ROOF, GROUND -> throw new IllegalArgumentException(primitive.id + " resolves its own materials");
 		}
 	}
 
@@ -325,33 +385,64 @@ public class BuildPlan {
 		return id.contains(":") ? id : "minecraft:" + id;
 	}
 
-	private static void putBlock(
-			Map<RelPos, String> out, int x, int y, int z,
-			String spec, int maxBlocks, int maxRadius
-	) {
-		if (Math.abs(x) > maxRadius || Math.abs(z) > maxRadius || y < -maxRadius || y > maxRadius * 2) {
-			return;
-		}
+	/** sets one cell to a block, or empties it when the spec picks air: earlier blocks, existing blocks and terrain alike. */
+	private static void putBlock(Canvas out, int x, int y, int z, String spec) {
+		if (!out.inside(x, y, z)) return;
 		String state = pick(spec, x, y, z);
 		if (state == null || state.isBlank()) return;
 		String base = baseBlockId(state);
 		// placed leaves must not decay once the blueprint is built
 		if (base.endsWith("_leaves") && !state.contains("persistent=")) state = withProps(state, "persistent=true");
-		RelPos pos = new RelPos(x, y, z);
-		if (base.equals("minecraft:air") || base.equals("minecraft:cave_air")) {
-			out.remove(pos);
-			return;
+		boolean air = base.equals("minecraft:air") || base.equals("minecraft:cave_air");
+		out.set(new RelPos(x, y, z), air ? null : state);
+	}
+
+	/**
+	 * terraforms: inside the area each column's ground top becomes {@code y}, filled with the block up from the
+	 * existing ground or dug down to it, with {@code top} as the surface. {@code blend} columns around the area
+	 * slope back to the existing ground, rounded at the corners and roughened by a deterministic jitter so the
+	 * edge never reads as a straight terrace.
+	 */
+	private void drawGround(Canvas out, BuildOp op) {
+		String fill = resolveBlock(op.block);
+		if (fill == null) return;
+		String top = op.top == null || op.top.isBlank() ? fill : resolveBlock(op.top);
+		if (top == null) top = fill;
+		int minX = Math.min(op.x1, op.x2), maxX = Math.max(op.x1, op.x2);
+		int minZ = Math.min(op.z1, op.z2), maxZ = Math.max(op.z1, op.z2);
+		int blend = Math.max(0, Math.min(op.blend, 8));
+		for (int x = minX - blend; x <= maxX + blend; x++) {
+			for (int z = minZ - blend; z <= maxZ + blend; z++) {
+				int dx = Math.max(0, Math.max(minX - x, x - maxX));
+				int dz = Math.max(0, Math.max(minZ - z, z - maxZ));
+				int existing = out.ground.applyAsInt(x, z);
+				int height = op.y;
+				if (dx > 0 || dz > 0) {
+					double distance = Math.sqrt(dx * dx + dz * dz);
+					if (distance > blend) continue;
+					double slope = op.y + (existing - op.y) * (distance / (blend + 1));
+					height = (int) Math.round(slope + (noise(x, z) - 0.5) * 0.9);
+					if (height == existing) continue;
+				}
+				for (int y = height + 1; y <= existing; y++) putBlock(out, x, y, z, "minecraft:air");
+				for (int y = existing + 1; y < height; y++) putBlock(out, x, y, z, fill);
+				putBlock(out, x, height, z, top);
+			}
 		}
-		if (!out.containsKey(pos) && out.size() >= maxBlocks) {
-			return;
-		}
-		out.put(pos, state);
+	}
+
+	/** a deterministic value in [0, 1) for a column, so the same plan always terraforms the same way. */
+	static double noise(int x, int z) {
+		long h = x * 0x9E3779B97F4A7C15L ^ z * 0xC2B2AE3D27D4EB4FL;
+		h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+		h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+		return ((h ^ (h >>> 31)) >>> 11) * 0x1.0p-53;
 	}
 
 	private static void fillBox(
-			Map<RelPos, String> out,
+			Canvas out,
 			int x1, int y1, int z1, int x2, int y2, int z2,
-			boolean hollow, String state, int maxBlocks, int maxRadius
+			boolean hollow, String state
 	) {
 		int minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
 		int minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
@@ -362,16 +453,16 @@ public class BuildPlan {
 					if (hollow && x > minX && x < maxX && y > minY && y < maxY && z > minZ && z < maxZ) {
 						continue;
 					}
-					putBlock(out, x, y, z, state, maxBlocks, maxRadius);
+					putBlock(out, x, y, z, state);
 				}
 			}
 		}
 	}
 
 	private static void fillWalls(
-			Map<RelPos, String> out,
+			Canvas out,
 			int x1, int y1, int z1, int x2, int y2, int z2,
-			String state, int maxBlocks, int maxRadius
+			String state
 	) {
 		int minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
 		int minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
@@ -380,7 +471,7 @@ public class BuildPlan {
 			for (int x = minX; x <= maxX; x++) {
 				for (int z = minZ; z <= maxZ; z++) {
 					if (x == minX || x == maxX || z == minZ || z == maxZ) {
-						putBlock(out, x, y, z, state, maxBlocks, maxRadius);
+						putBlock(out, x, y, z, state);
 					}
 				}
 			}
@@ -388,15 +479,15 @@ public class BuildPlan {
 	}
 
 	private static void fillPillars(
-			Map<RelPos, String> out,
+			Canvas out,
 			int x1, int y1, int z1, int x2, int y2, int z2,
-			String state, int maxBlocks, int maxRadius
+			String state
 	) {
 		int minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
 		int[][] corners = {{x1, z1}, {x2, z1}, {x1, z2}, {x2, z2}};
 		for (int[] c : corners) {
 			for (int y = minY; y <= maxY; y++) {
-				putBlock(out, c[0], y, c[1], state, maxBlocks, maxRadius);
+				putBlock(out, c[0], y, c[1], state);
 			}
 		}
 	}
@@ -406,7 +497,7 @@ public class BuildPlan {
 	 * {@code trimStairBlock} when given, and (unless {@code eaveTrim} is false) get upside-down stairs tucked under
 	 * each overhanging step so the roof reads with real depth from below. every material may be a mix(...).
 	 */
-	private void drawGableRoof(Map<RelPos, String> out, BuildOp op, int maxBlocks, int maxRadius) {
+	private void drawGableRoof(Canvas out, BuildOp op) {
 		int minX = Math.min(op.x1, op.x2), maxX = Math.max(op.x1, op.x2);
 		int minZ = Math.min(op.z1, op.z2), maxZ = Math.max(op.z1, op.z2);
 		int baseY = op.y != 0 ? op.y : op.y1;
@@ -428,22 +519,22 @@ public class BuildPlan {
 				String stairs = edge && m.trim != null ? m.trim : m.stairs;
 				if (low == high) {
 					String ridge = edge && m.trimRidge != null ? m.trimRidge : m.ridge;
-					putRoof(out, ridgeAlongX, l, y, low, ridge, null, maxBlocks, maxRadius);
+					putRoof(out, ridgeAlongX, l, y, low, ridge, null);
 					continue;
 				}
-				putRoof(out, ridgeAlongX, l, y, low, stairs, "facing=" + upFromMin, maxBlocks, maxRadius);
-				putRoof(out, ridgeAlongX, l, y, high, stairs, "facing=" + upFromMax, maxBlocks, maxRadius);
+				putRoof(out, ridgeAlongX, l, y, low, stairs, "facing=" + upFromMin);
+				putRoof(out, ridgeAlongX, l, y, high, stairs, "facing=" + upFromMax);
 				// upside-down eave trim under the overhanging gable-edge steps (never over existing blocks)
 				if (edge && m.eaveTrim && s >= 1) {
 					String under = m.trim != null ? m.trim : m.stairs;
-					putRoofIfEmpty(out, ridgeAlongX, l, y - 1, low, under, "facing=" + upFromMax + ",half=top", maxBlocks, maxRadius);
-					putRoofIfEmpty(out, ridgeAlongX, l, y - 1, high, under, "facing=" + upFromMin + ",half=top", maxBlocks, maxRadius);
+					putRoofIfEmpty(out, ridgeAlongX, l, y - 1, low, under, "facing=" + upFromMax + ",half=top");
+					putRoofIfEmpty(out, ridgeAlongX, l, y - 1, high, under, "facing=" + upFromMin + ",half=top");
 				}
 				// fill gable end triangles 1 block inset from the overhang, starting at the eave layer so no
 				// slit is left between the wall top and the roof; never overwrite blocks already placed
 				if (m.gable != null && (l == lenMin + 1 || l == lenMax - 1)) {
 					for (int c = low + 1; c < high; c++) {
-						putRoofIfEmpty(out, ridgeAlongX, l, y, c, m.gable, null, maxBlocks, maxRadius);
+						putRoofIfEmpty(out, ridgeAlongX, l, y, c, m.gable, null);
 					}
 				}
 			}
@@ -456,7 +547,7 @@ public class BuildPlan {
 	 * edges use {@code trimStairBlock}, get eave trim underneath, and the side triangles 1 block in from each edge
 	 * are closed with {@code gableBlock} (default: the stair material; "minecraft:air" leaves them open).
 	 */
-	private void drawLeanToRoof(Map<RelPos, String> out, BuildOp op, int maxBlocks, int maxRadius) {
+	private void drawLeanToRoof(Canvas out, BuildOp op) {
 		int minX = Math.min(op.x1, op.x2), maxX = Math.max(op.x1, op.x2);
 		int minZ = Math.min(op.z1, op.z2), maxZ = Math.max(op.z1, op.z2);
 		int baseY = op.y != 0 ? op.y : op.y1;
@@ -483,13 +574,13 @@ public class BuildPlan {
 			for (int wv = wMin; wv <= wMax; wv++) {
 				boolean edge = wv == wMin || wv == wMax;
 				String stairs = edge && m.trim != null ? m.trim : m.stairs;
-				putRoof(out, rowsAlongX, wv, y, row, stairs, "facing=" + up, maxBlocks, maxRadius);
+				putRoof(out, rowsAlongX, wv, y, row, stairs, "facing=" + up);
 				if (edge && m.eaveTrim && r >= 1) {
-					putRoofIfEmpty(out, rowsAlongX, wv, y - 1, row, m.trim != null ? m.trim : m.stairs, "facing=" + low + ",half=top", maxBlocks, maxRadius);
+					putRoofIfEmpty(out, rowsAlongX, wv, y - 1, row, m.trim != null ? m.trim : m.stairs, "facing=" + low + ",half=top");
 				}
 				if (m.gable != null && r >= 1 && (wv == wMin + 1 || wv == wMax - 1)) {
 					for (int fy = baseY; fy < y; fy++) {
-						putRoofIfEmpty(out, rowsAlongX, wv, fy, row, m.gable, null, maxBlocks, maxRadius);
+						putRoofIfEmpty(out, rowsAlongX, wv, fy, row, m.gable, null);
 					}
 				}
 			}
@@ -516,17 +607,17 @@ public class BuildPlan {
 	}
 
 	/** places a roof cell addressed as (along, y, across); props are merged into whatever entry the mix picks. */
-	private static void putRoof(Map<RelPos, String> out, boolean alongX, int along, int y, int across, String spec, String props, int maxBlocks, int maxRadius) {
+	private static void putRoof(Canvas out, boolean alongX, int along, int y, int across, String spec, String props) {
 		int x = alongX ? along : across, z = alongX ? across : along;
 		String state = pick(spec, x, y, z);
 		if (state == null) return;
-		putBlock(out, x, y, z, props == null ? state : withProps(state, props), maxBlocks, maxRadius);
+		putBlock(out, x, y, z, props == null ? state : withProps(state, props));
 	}
 
-	private static void putRoofIfEmpty(Map<RelPos, String> out, boolean alongX, int along, int y, int across, String spec, String props, int maxBlocks, int maxRadius) {
+	private static void putRoofIfEmpty(Canvas out, boolean alongX, int along, int y, int across, String spec, String props) {
 		int x = alongX ? along : across, z = alongX ? across : along;
-		if (out.containsKey(new RelPos(x, y, z))) return;
-		putRoof(out, alongX, along, y, across, spec, props, maxBlocks, maxRadius);
+		if (out.hasBlock(x, y, z)) return;
+		putRoof(out, alongX, along, y, across, spec, props);
 	}
 
 	/** full block matching a stair material, e.g. spruce_stairs -> spruce_planks, stone_brick_stairs -> stone_bricks. */
@@ -542,13 +633,13 @@ public class BuildPlan {
 	}
 
 	private static void drawLine(
-			Map<RelPos, String> out,
+			Canvas out,
 			int x1, int y1, int z1, int x2, int y2, int z2,
-			String state, int maxBlocks, int maxRadius
+			String state
 	) {
 		int steps = Math.max(Math.abs(x2 - x1), Math.max(Math.abs(y2 - y1), Math.abs(z2 - z1)));
 		if (steps == 0) {
-			putBlock(out, x1, y1, z1, state, maxBlocks, maxRadius);
+			putBlock(out, x1, y1, z1, state);
 			return;
 		}
 		for (int i = 0; i <= steps; i++) {
@@ -556,17 +647,17 @@ public class BuildPlan {
 			int x = (int) Math.round(x1 + (x2 - x1) * t);
 			int y = (int) Math.round(y1 + (y2 - y1) * t);
 			int z = (int) Math.round(z1 + (z2 - z1) * t);
-			putBlock(out, x, y, z, state, maxBlocks, maxRadius);
+			putBlock(out, x, y, z, state);
 		}
 	}
 
 	private static void drawCylinder(
-			Map<RelPos, String> out,
+			Canvas out,
 			int cx, int cy, int cz, int radius, int height, boolean hollow,
-			String state, int maxBlocks, int maxRadius
+			String state
 	) {
-		int r = Math.max(1, Math.min(radius, maxRadius));
-		int h = Math.max(1, Math.min(height, maxRadius * 2));
+		int r = Math.max(1, Math.min(radius, out.maxRadius));
+		int h = Math.max(1, Math.min(height, out.maxRadius * 2));
 		double rSq = (r + 0.35) * (r + 0.35);
 		double innerSq = hollow ? Math.max(0, (r - 0.65) * (r - 0.65)) : -1;
 		for (int dy = 0; dy < h; dy++) {
@@ -574,7 +665,7 @@ public class BuildPlan {
 				for (int dz = -r; dz <= r; dz++) {
 					double dSq = dx * dx + dz * dz;
 					if (dSq <= rSq && dSq >= innerSq) {
-						putBlock(out, cx + dx, cy + dy, cz + dz, state, maxBlocks, maxRadius);
+						putBlock(out, cx + dx, cy + dy, cz + dz, state);
 					}
 				}
 			}

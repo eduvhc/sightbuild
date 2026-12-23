@@ -2,6 +2,7 @@ package com.sightbuild.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.sightbuild.core.BuildContext;
+import com.sightbuild.core.BuildPlan;
 import com.sightbuild.core.Craftables;
 import com.sightbuild.core.SurvivalSite;
 import net.minecraft.client.Minecraft;
@@ -11,6 +12,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -70,18 +72,17 @@ public final class ContextScanner {
 			for (int dz = -scanRadius; dz <= scanRadius; dz++) {
 				int wx = anchor.getX() + dx;
 				int wz = anchor.getZ() + dz;
-				int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx, wz) - 1;
-				heightmap[dx + scanRadius][dz + scanRadius] = surfaceY - anchor.getY();
-
-				BlockPos surfacePos = new BlockPos(wx, surfaceY, wz);
-				BlockState surfaceState = level.getBlockState(surfacePos);
-				String shortId = BuiltInRegistries.BLOCK.getKey(surfaceState.getBlock()).getPath();
-				surfaceBlocks[dx + scanRadius][dz + scanRadius] = shortId;
-				waterDepth[dx + scanRadius][dz + scanRadius] = measureWaterDepth(level, wx, surfaceY, wz);
-
-				if (!NATURAL_SURFACE_BLOCKS.contains(shortId) && notable.size() < 25) {
-					notable.add(shortId + " at (" + dx + "," + (surfaceY - anchor.getY()) + "," + dz + ")");
+				int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx, wz) - 1;
+				String topId = BuiltInRegistries.BLOCK.getKey(level.getBlockState(new BlockPos(wx, topY, wz)).getBlock()).getPath();
+				if (!NATURAL_SURFACE_BLOCKS.contains(topId) && notable.size() < 25) {
+					notable.add(topId + " at (" + dx + "," + (topY - anchor.getY()) + "," + dz + ")");
 				}
+
+				int surfaceY = naturalGround(level, wx, topY, wz);
+				heightmap[dx + scanRadius][dz + scanRadius] = surfaceY - anchor.getY();
+				BlockState surfaceState = level.getBlockState(new BlockPos(wx, surfaceY, wz));
+				surfaceBlocks[dx + scanRadius][dz + scanRadius] = BuiltInRegistries.BLOCK.getKey(surfaceState.getBlock()).getPath();
+				waterDepth[dx + scanRadius][dz + scanRadius] = measureWaterDepth(level, wx, surfaceY, wz);
 			}
 		}
 
@@ -134,6 +135,64 @@ public final class ContextScanner {
 					|| !level.getWorldBorder().isWithinBounds(pos) || !level.getBlockState(pos).isAir();
 		}, SurvivalMaterials.lightSources(inventory));
 		return context.withSurvivalSite(inventory, site);
+	}
+
+	/**
+	 * the built blocks within {@code radius} of the anchor, so the model can improve them instead of building blind.
+	 * stone- and earth-like blocks at or below their column's natural ground are bedrock geology, not builds.
+	 */
+	static BuildContext withExisting(Minecraft client, BuildContext context, int radius) {
+		ClientLevel level = client.level;
+		Map<BuildPlan.RelPos, String> built = new LinkedHashMap<>();
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (int x = -radius; x <= radius; x++) {
+			for (int z = -radius; z <= radius; z++) {
+				int wx = context.anchorX() + x, wz = context.anchorZ() + z;
+				pos.set(wx, context.anchorY(), wz);
+				if (!level.hasChunkAt(pos)) continue;
+				int ground = naturalGround(level, wx, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx, wz) - 1, wz);
+				for (int y = -radius; y <= radius * 2; y++) {
+					pos.setY(context.anchorY() + y);
+					BlockState state = level.getBlockState(pos);
+					if (natural(state) || (pos.getY() <= ground && geology(state))) continue;
+					Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+					built.put(new BuildPlan.RelPos(x, y, z), "minecraft".equals(id.getNamespace()) ? id.getPath() : id.toString());
+				}
+			}
+		}
+		return context.withExisting(built);
+	}
+
+	private static final Set<String> GEOLOGY = Set.of(
+			"sandstone", "red_sandstone", "terracotta", "gravel", "clay", "calcite", "dripstone_block", "smooth_basalt",
+			"magma_block", "amethyst_block", "budding_amethyst", "obsidian");
+
+	/** blocks the world generates in the ground, which players also build with above it. */
+	private static boolean geology(BlockState state) {
+		return state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER) || state.is(BlockTags.DIRT)
+				|| state.is(BlockTags.SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.ICE) || state.is(BlockTags.SNOW)
+				|| state.is(BlockTags.SUBSTRATE_OVERWORLD)
+				|| GEOLOGY.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+	}
+
+	/** air, fluids, plants, leaves, ores and the natural ground blocks: everything a build did not put there. */
+	static boolean natural(BlockState state) {
+		if (state.isAir() || !state.getFluidState().isEmpty() || state.canBeReplaced() || state.is(BlockTags.LEAVES)) return true;
+		String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+		return NATURAL_SURFACE_BLOCKS.contains(path) || path.endsWith("_ore") || state.is(BlockTags.FLOWERS)
+				|| state.is(BlockTags.SAPLINGS);
+	}
+
+	/** the top natural ground block at or below {@code topY}, looking under buildings and tree trunks. */
+	private static int naturalGround(ClientLevel level, int wx, int topY, int wz) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(wx, topY, wz);
+		for (int y = topY; y > topY - 48 && y >= level.getMinY(); y--) {
+			BlockState state = level.getBlockState(pos.setY(y));
+			if (!state.getFluidState().isEmpty()) return y;
+			if (natural(state) && !state.isAir() && !state.canBeReplaced() && !state.is(BlockTags.LEAVES)
+					&& state.isSolid()) return y;
+		}
+		return topY;
 	}
 
 	private static final Set<String> WATER_COLUMN_BLOCKS = Set.of(

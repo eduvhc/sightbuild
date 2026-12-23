@@ -23,7 +23,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.GameType;
@@ -85,6 +84,11 @@ public class SightbuildClient implements ClientModInitializer {
 
 	static BlockPos getBuildTarget() {
 		return survivalBuilder.active() ? survivalBuilder.focus() : null;
+	}
+
+	/** the survival builder is mining a block, so vanilla must not abort it while the attack key is up. */
+	public static boolean isDigging() {
+		return survivalBuilder.digging();
 	}
 
 	static boolean waitingForBuildTarget() {
@@ -279,8 +283,9 @@ public class SightbuildClient implements ClientModInitializer {
 						return;
 					}
 					try {
-						BuildContext buildCtx = strictSurvival ? ContextScanner.withSurvivalSite(client, captured,
-								settings.buildRadius()) : captured;
+						BuildContext scanned = ContextScanner.withExisting(client, captured, settings.buildRadius());
+						BuildContext buildCtx = strictSurvival ? ContextScanner.withSurvivalSite(client, scanned,
+								settings.buildRadius()) : scanned;
 						requestPlan(source, request, settings, buildCtx, prompt, modelLabel, provider, false, null);
 					} catch (RuntimeException failure) {
 						finishGenerationError(source, failure);
@@ -345,8 +350,8 @@ public class SightbuildClient implements ClientModInitializer {
 			SightbuildConfig settings, BuildContext context, String prompt, String modelLabel, String provider,
 			String problem, GenerationUsage usage) {
 		sendInfo(source, "Adapting the plan to the available space and materials: " + problem);
-		BuildContext refreshed = ContextScanner.withSurvivalSite(source.getClient(), context,
-				settings.buildRadius());
+		BuildContext refreshed = ContextScanner.withSurvivalSite(source.getClient(),
+				ContextScanner.withExisting(source.getClient(), context, settings.buildRadius()), settings.buildRadius());
 		requestPlan(source, request, settings, refreshed, prompt
 				+ "\nThe previous plan was rejected by the game: " + problem
 				+ "\nReturn a smaller or repositioned complete design using the updated exact space and inventory.",
@@ -393,58 +398,28 @@ public class SightbuildClient implements ClientModInitializer {
 	 *
 	 * @param designedBy the model's display name, shown in chat and the hud so recordings label themselves; blank for the demo
 	 */
-	/**
-	 * planned cells that a full solid block already fills, such as a floor sunk one block into a hillside. the
-	 * existing block does the planned block's job, so dropping these saves a second design request. leaves are
-	 * kept out because they decay, and a plan that overlaps more than a few cells still goes back to the model.
-	 */
-	private static Set<BlockPos> solidOverlaps(ClientLevel level, ActiveBlueprint bp, BuildContext ctx, BlockPos anchor) {
-		Set<BlockPos> filled = new java.util.LinkedHashSet<>();
-		for (BlockPos pos : bp.blocks.keySet()) {
-			if (!ctx.survivalSite().unavailable(new BuildPlan.RelPos(pos.getX() - anchor.getX(),
-					pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ())) || !level.hasChunkAt(pos)) continue;
-			BlockState existing = level.getBlockState(pos);
-			if (existing.getFluidState().isEmpty() && !existing.is(BlockTags.LEAVES)
-					&& existing.isCollisionShapeFullBlock(level, pos)) {
-				filled.add(pos);
-			}
-		}
-		return filled.size() <= Math.max(4, bp.blocks.size() / 10) ? filled : Set.of();
-	}
-
 	private static String applyPlan(FabricClientCommandSource source, BuildContext ctx, BuildPlan plan, String designedBy,
 			GenerationUsage usage, SightbuildConfig settings) {
 		boolean strictSurvival = ctx.survivalSite() != null;
 		BuildPlan.CompiledPlan compiled = plan.compile(settings.maxBlocks + (strictSurvival ? 1 : 0),
-				settings.buildRadius());
+				settings.buildRadius(), ctx::groundAt);
 		BlockPos anchor = new BlockPos(ctx.anchorX(), ctx.anchorY(), ctx.anchorZ());
 		ActiveBlueprint bp = ActiveBlueprint.fromCompiled(compiled, anchor, source.getLevel(), designedBy, usage);
 		if (strictSurvival) {
-			if (bp.blocks.size() != compiled.blocks().size()) return "One or more block IDs were invalid.";
+			if (bp.invalid > 0) return "One or more block IDs were invalid.";
 			bp = bp.newPlacements(source.getLevel());
-			Set<BlockPos> filled = solidOverlaps(source.getLevel(), bp, ctx, anchor);
-			if (!filled.isEmpty()) {
-				bp = bp.without(filled);
-				sendInfo(source, "Kept " + filled.size() + " existing solid block" + (filled.size() == 1 ? "" : "s")
-						+ " where the design overlapped the terrain.");
-			}
-			if (bp.blocks.isEmpty()) return "No new blocks were planned.";
+			if (bp.blocks.isEmpty()) return "The plan changes nothing that is not already there.";
 			List<String> problems = new ArrayList<>();
-			if (bp.blocks.size() > settings.maxBlocks) problems.add("Too many blocks for the configured limit.");
+			if (bp.blocks.size() - bp.removals() > settings.maxBlocks) problems.add("Too many blocks for the configured limit.");
 			Map<String, Integer> planned = bp.requiredBaseBlocks;
 			var missing = SurvivalMaterials.missing(planned, ctx.inventoryBlocks());
 			if (!missing.isEmpty()) problems.add("More blocks than the inventory holds: " + missing.keySet().stream()
 					.map(id -> id.replace("minecraft:", "") + " planned " + planned.get(id) + ", owned "
 							+ ctx.inventoryBlocks().getOrDefault(id, 0))
 					.collect(java.util.stream.Collectors.joining("; ")));
-			var unsupported = bp.blocks.values().stream().filter(state -> !SurvivalMaterials.supported(state))
+			var unsupported = bp.blocks.values().stream().filter(state -> !state.isAir() && !SurvivalMaterials.supported(state))
 					.map(state -> BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()).distinct().toList();
 			if (!unsupported.isEmpty()) problems.add("Unsupported placement states: " + unsupported);
-			var occupied = bp.blocks.keySet().stream().filter(pos -> ctx.survivalSite().unavailable(
-					new BuildPlan.RelPos(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ())))
-					.limit(12).map(pos -> "(" + (pos.getX() - anchor.getX()) + "," + (pos.getY() - anchor.getY())
-							+ "," + (pos.getZ() - anchor.getZ()) + ")").toList();
-			if (!occupied.isEmpty()) problems.add("Occupied relative positions (x,y,z): " + occupied);
 			if (!problems.isEmpty()) return String.join("; ", problems);
 			String error = SurvivalBuilder.validate(source.getClient(), bp);
 			if (error != null) return error;
@@ -453,7 +428,13 @@ public class SightbuildClient implements ClientModInitializer {
 		activeBlueprint = new BoundBlueprint(source.getLevel(), bp);
 
 		String byline = designedBy.isBlank() ? "Loaded blueprint: " : designedBy + " designed: ";
-		sendInfo(source, byline + bp.name + " (" + bp.blocks.size() + " blocks)");
+		int removals = bp.removals();
+		sendInfo(source, byline + bp.name + " (" + (bp.blocks.size() - removals) + " blocks"
+				+ (removals > 0 ? ", " + removals + " to dig out" : "") + ")");
+		if (bp.kept > 0) {
+			sendInfo(source, "Kept " + bp.kept + " container, fluid or unbreakable block" + (bp.kept == 1 ? "" : "s")
+					+ " the design would have removed.");
+		}
 		if (!bp.usageText.isBlank()) sendInfo(source, bp.usageText);
 		if (!bp.summary.isBlank()) {
 			source.sendFeedback(Component.literal("  " + bp.summary).withStyle(ChatFormatting.GRAY));
@@ -470,7 +451,7 @@ public class SightbuildClient implements ClientModInitializer {
 					source.sendFeedback(Component.literal("   - " + e.getKey() + " x" + e.getValue())
 							.withStyle(ChatFormatting.YELLOW)));
 		}
-		source.sendFeedback(Component.literal("  Cyan = in inventory | Amber = need to gather/craft | Red = wrong block")
+		source.sendFeedback(Component.literal("  Cyan = in inventory | Amber = need to gather/craft | Red = dig out first")
 				.withStyle(ChatFormatting.DARK_AQUA));
 		if (source.getPlayer().isCreative()) {
 			source.sendFeedback(Component.literal("  Creative mode: run /sightbuild build to place it instantly.")
@@ -515,24 +496,27 @@ public class SightbuildClient implements ClientModInitializer {
 		if (server != null) {
 			WeakReference<ClientLevel> originLevel = new WeakReference<>(client.level);
 			var dimension = source.getLevel().dimension();
-			Map<BlockPos, BlockState> snapshot = Map.copyOf(bp.blocks);
+			List<Map.Entry<BlockPos, BlockState>> snapshot = buildOrder(bp);
 			String name = bp.name;
 			server.execute(() -> {
 				ServerLevel serverLevel = server.getLevel(dimension);
 				if (serverLevel == null) return;
-				int placed = 0;
-				for (Map.Entry<BlockPos, BlockState> entry : snapshot.entrySet()) {
+				int placed = 0, cleared = 0;
+				for (Map.Entry<BlockPos, BlockState> entry : snapshot) {
 					BlockPos pos = entry.getKey();
 					BlockState expected = entry.getValue();
-					if (!serverLevel.getBlockState(pos).equals(expected)) {
-						serverLevel.setBlock(pos, expected, Block.UPDATE_ALL);
-						placed++;
-					}
+					BlockState actual = serverLevel.getBlockState(pos);
+					if (actual.equals(expected) || (expected.isAir() && actual.isAir())) continue;
+					if (actual.getFluidState().isEmpty() && ActiveBlueprint.protectedBlock(serverLevel, pos, actual)) continue;
+					serverLevel.setBlock(pos, expected, Block.UPDATE_ALL);
+					if (expected.isAir()) cleared++;
+					else placed++;
 				}
-				int finalPlaced = placed;
+				int finalPlaced = placed, finalCleared = cleared;
 				client.execute(() -> {
 					if (client.level != null && client.player != null && client.level == originLevel.get()) {
-						sendInfo(source, "Instantly built " + finalPlaced + " blocks for \"" + name + "\"!");
+						sendInfo(source, "Instantly built " + finalPlaced + " blocks" + (finalCleared > 0
+								? " and cleared " + finalCleared : "") + " for \"" + name + "\"!");
 					}
 				});
 			});
@@ -541,10 +525,12 @@ public class SightbuildClient implements ClientModInitializer {
 
 		// Multiplayer fallback: send /setblock commands (requires OP permissions on the server)
 		int sent = 0;
-		for (Map.Entry<BlockPos, BlockState> entry : bp.blocks.entrySet()) {
+		for (Map.Entry<BlockPos, BlockState> entry : buildOrder(bp)) {
 			BlockPos pos = entry.getKey();
 			BlockState expected = entry.getValue();
-			if (!source.getLevel().getBlockState(pos).equals(expected)) {
+			BlockState actual = source.getLevel().getBlockState(pos);
+			if (actual.getFluidState().isEmpty() && ActiveBlueprint.protectedBlock(source.getLevel(), pos, actual)) continue;
+			if (!actual.equals(expected) && !(expected.isAir() && actual.isAir())) {
 				String cmd = "setblock " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " "
 						+ BlockStateParser.serialize(expected);
 				source.getPlayer().connection.sendCommand(cmd);
@@ -552,6 +538,14 @@ public class SightbuildClient implements ClientModInitializer {
 			}
 		}
 		sendInfo(source, "Sent " + sent + " /setblock commands for \"" + bp.name + "\" (requires OP on multiplayer).");
+	}
+
+	/** digs first, top down so sand and gravel do not fall into the work, then builds bottom up so every block has its support. */
+	private static List<Map.Entry<BlockPos, BlockState>> buildOrder(ActiveBlueprint bp) {
+		List<Map.Entry<BlockPos, BlockState>> order = new ArrayList<>(bp.blocks.entrySet());
+		order.sort(java.util.Comparator.<Map.Entry<BlockPos, BlockState>, Boolean>comparing(e -> !e.getValue().isAir())
+				.thenComparingInt(e -> e.getValue().isAir() ? -e.getKey().getY() : e.getKey().getY()));
+		return order;
 	}
 
 	private static void inspectContext(FabricClientCommandSource source) {

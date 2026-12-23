@@ -68,10 +68,8 @@ public final class BlueprintRenderer {
 			BlockPos pos = entry.getKey();
 			BlockState expected = entry.getValue();
 			BlockState actual = level.getBlockState(pos);
-			if (actual.getBlock() == expected.getBlock()) {
-				continue; // Already placed!
-			}
-			boolean wrong = !actual.isAir() && !actual.canBeReplaced();
+			if (ActiveBlueprint.done(actual, expected)) continue;
+			boolean wrong = SurvivalBuilder.needsDig(actual, expected);
 			boolean hasBlock = ownedBlocks.contains(expected.getBlock());
 			ghosts.add(new GhostBlock(pos, wrong, hasBlock, pos.equals(target)));
 		}

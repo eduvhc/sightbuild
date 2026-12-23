@@ -22,7 +22,7 @@ class PromptBudgetTest {
 
 	@Test
 	void creativePromptsStayCompact() throws IOException {
-		assertWithin("creative.system.txt", BuildPrompt.creativeSystem(), 10_500);
+		assertWithin("creative.system.txt", BuildPrompt.creativeSystem(), 12_500);
 		for (Scenarios.Scenario sc : Scenarios.all()) {
 			assertWithin(sc.id() + ".user.txt", BuildPrompt.user(sc.context(), sc.prompt(), 1024), 1_400);
 		}
@@ -36,7 +36,7 @@ class PromptBudgetTest {
 				p -> t.solid(p.x(), p.y(), p.z()) || t.waterCell(p.x(), p.y(), p.z()), List.of("minecraft:torch"));
 		BuildContext ctx = sc.context().withSurvivalSite(Map.of("minecraft:cobblestone", 128,
 				"minecraft:oak_planks", 64, "minecraft:oak_log", 16, "minecraft:torch", 8), site);
-		assertWithin("survival.system.txt", BuildPrompt.system(ctx), 3_200);
+		assertWithin("survival.system.txt", BuildPrompt.system(ctx), 3_600);
 		assertWithin("survival.user.txt", BuildPrompt.user(ctx, "small watchtower", 1024), 1_400);
 	}
 

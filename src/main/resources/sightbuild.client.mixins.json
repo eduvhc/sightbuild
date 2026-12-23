@@ -2,6 +2,6 @@
   "required": true,
   "package": "com.sightbuild.client.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["ClientLevelAccessor", "ClientLevelMixin"],
+  "client": ["ClientLevelAccessor", "ClientLevelMixin", "MinecraftMixin"],
   "injectors": {"defaultRequire": 1}
 }

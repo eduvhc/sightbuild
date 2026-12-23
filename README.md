@@ -17,16 +17,16 @@ Check me out on X [@mylom01](https://x.com/mylom01).
 1. **Aim at a spot** (a cliffside, river channel, meadow, or beach) and run `/sightbuild <prompt>` (for example, `/sightbuild tower` or `/sightbuild bridge`).
 2. **Client-side context capture:**
    - Raycasts up to 48 blocks from your crosshair to pick the build anchor.
-   - Scans a 15x15 2D terrain & water map, relative heightmap, riverbed depth, biome, and nearby player-built blocks.
+   - Scans a 15x15 2D terrain & water map, the natural ground height under any building, riverbed depth and biome, and lists every built block around the anchor so a plan can improve what is already there.
    - Direct API providers can receive a downscaled first-person screenshot (toggleable).
    - Scans your inventory for exact `{block_id: count}`. Survival auto-build plans use supported blocks already owned.
 3. **Live streaming & hologram:**
    - Requests a compact architectural JSON plan through the selected provider and shows progress in the top-left HUD. Every provider reads the same prompt, and each operation is a short array such as `["box","B",-4,0,-3,2,0,3]`, which keeps plans short to write.
-   - Compiles architectural primitives (`box`, `walls`, `pillars`, `gable_roof` with two-tone trim and upside-down eave stairs, `lean_to_roof`, `cylinder`, `line`, `set`, and deterministic `mix(...)` block texturing) into world-anchored block states.
+   - Compiles architectural primitives (`box`, `walls`, `pillars`, `gable_roof` with two-tone trim and upside-down eave stairs, `lean_to_roof`, `cylinder`, `line`, `set`, the `ground` terraform, and deterministic `mix(...)` block texturing) into world-anchored block states, including the cells to dig out.
    - Renders a color-coded ghost-block hologram in survival:
      - **Cyan:** block is in your inventory
      - **Amber:** need to gather or craft
-     - **Red:** wrong block currently at that position
+     - **Red:** a block to dig out first, either because the plan empties that cell or because another block goes there
      - **Hidden:** already placed correctly
 
 ---
@@ -81,28 +81,51 @@ needs a CLI available inside its sandbox or a native launcher such as the Prism 
 
 When playing in Survival, AI requests use the exact quantities of supported building blocks
 in the main inventory and hotbar. The complete scanned placement area identifies occupied
-blocks at every height, so the design uses existing terrain without replacing it. The model
+blocks at every height. A plan builds in air where it can, and replaces or digs out occupied cells
+where the request needs it, such as improving an existing build or levelling a pad. The model
 chooses from the available lighting items and omits lighting if none are owned. If the first
-plan conflicts with the terrain or inventory, SightBuild requests one revised design before
-rejecting it. A plan that overlaps only a few existing full solid blocks, such as a floor sunk one
-block into a slope, keeps those blocks in place instead of waiting for a second design. Common full building blocks, standing torches and standing lanterns are
-supported for automatic placement, with no assumed crafting or gathering.
+plan conflicts with the inventory, or digs a block no tool you carry can harvest, SightBuild requests one revised
+design before rejecting it. Common full building blocks, ground blocks such as dirt and grass, standing
+torches and standing lanterns are supported for automatic placement, with no assumed crafting or gathering.
+Dug blocks drop as usual, but plans never count on them.
 
-During automatic placement, the builder chooses reachable blocks nearest the player's current
-view, with the crosshair taking priority. It recalculates the order as the player looks around.
+During automatic construction, the builder first mines reachable cells the plan empties or
+replaces, highest first so sand and gravel do not fall into the work, using the fastest tool in your
+inventory that still harvests the block and skipping tools one use from breaking. It then places
+reachable blocks nearest the player's current view, with the crosshair taking priority. It recalculates the order as the player looks around.
 The next suggested placement turns green and the HUD shows its direction and distance when
 the player needs to move or look elsewhere.
 
-1. Aim at an empty building site and run `/sightbuild <prompt>`.
+1. Aim at a building site, empty or with a build to improve, and run `/sightbuild <prompt>`.
 2. Review the hologram, then run `/sightbuild build`.
 3. Keep the remaining blocks within normal placement reach and stand where their support faces
    are visible. The client selects or swaps inventory stacks using regular Minecraft interactions.
    The server controls placement and consumes the items.
-4. `/sightbuild stop` pauses construction. Run `/sightbuild build` to resume. Obstructed or
-   unaffordable plans and server-denied placements stop automatically.
+4. `/sightbuild stop` pauses construction. Run `/sightbuild build` to resume. Unaffordable plans,
+   blocks no carried tool can harvest, and server-denied placements stop automatically.
 
-The client never breaks existing blocks during automatic construction. Use the mode only on a
-server where automated placement is allowed.
+Mining uses the same packets as holding the attack key, and a mixin keeps vanilla from cancelling it
+while the key is up. Use the mode only on a server where automated building is allowed.
+
+## Improving existing builds and terraforming
+
+Every request lists the built blocks around the anchor in `EXISTING`, so `/sightbuild improve my house`
+or `/sightbuild add a garden and level the yard` works on what stands there instead of starting over. A plan
+is the state it wants for each cell it touches:
+
+- A block planned over an existing block or terrain replaces it.
+- `air` empties a cell of whatever is there, so a plan can demolish a flat roof, widen a doorway or dig a
+  sunken garden. Air costs nothing against the block limit.
+- `["ground",BLOCK,x1,z1,x2,z2,y,{"top":...,"blend":N}]` terraforms: each column in the area gets its ground
+  top at `y`, filled with `BLOCK` from the natural ground or dug down to it, with `top` as the surface. `blend`
+  slopes N columns around the area back to the existing land, rounded at the corners and roughened by a
+  deterministic jitter of under half a block, so edges never read as straight terraces.
+
+The prompt teaches renovation in place: proud posts on flat walls, textured surfaces, a stone foundation
+with stairs at its foot, overhanging trimmed roofs, mixed ground cover and varied heights, with a worked
+example. Blocks holding items or data (chests, furnaces, beds, signs), unbreakable blocks and fluids are never
+removed or replaced, in either mode; the chat says how many were kept. Creative instant builds dig top down
+before building bottom up.
 
 ## Commands
 
@@ -141,7 +164,7 @@ That's one build per model, so treat the scores as an example rather than a rank
 
 ### Cost per build
 
-You pay your provider directly for every build. Each request sends a system prompt of about 3,300 tokens (800 in Survival), which the Anthropic API caches after the first build, plus 200 to 600 tokens describing the site and inventory, and roughly 1,100 more when the screenshot is on. Output is the plan itself plus the model's thinking, which is billed as output and can be 1 to 3 times the plan's length at `high` effort. The table below was estimated from the cottage runs above, before plans moved to the array format, which writes the same build in about 60% fewer tokens; treat it as an upper bound, not a measured bill:
+You pay your provider directly for every build. Each request sends a system prompt of about 4,200 tokens (900 in Survival), which the Anthropic API caches after the first build, plus 200 to 600 tokens describing the site and inventory, about 15 more for each `EXISTING` line (none on bare land, at most 200 lines), and roughly 1,100 more when the screenshot is on. Output is the plan itself plus the model's thinking, which is billed as output and can be 1 to 3 times the plan's length at `high` effort. The table below was estimated from the cottage runs above, before plans moved to the array format, which writes the same build in about 60% fewer tokens; treat it as an upper bound, not a measured bill:
 
 | Model | Price (input / output per 1M tokens) | Plan only | Likely with thinking |
 |---|---|---|---|
@@ -192,7 +215,8 @@ The eval harness scores builds across 8 synthetic scenarios (N-S and E-W rivers,
 
 Everything a model reads is built in `BuildPrompt`, so Claude, Gemini, ChatGPT and Claude Code all receive the same text. The system prompt is static for each mode, Creative or Survival, so providers can cache it. Everything that changes between requests is in the user message, with the request last:
 
-- `GROUND` gives the surface height of each column, with `~` marking water. Identical neighbouring rows share one `z=a..b` line.
+- `GROUND` gives the natural ground height of each column, under any building or tree, with `~` marking water. Identical neighbouring rows share one `z=a..b` line.
+- `EXISTING` lists the built blocks as `y=1 oak_planks z=-2..2 x=-3,1..2`: one line per layer, block and run of rows with the same x runs. Natural terrain, plants, water and buried geology are left out, and the layers nearest the anchor come first, up to 200 lines.
 - In Survival, `PLACEMENT` gives the exact occupied cells: each column's ground height plus anything occupied above it.
 - Block ids leave out the `minecraft:` prefix, and the parser adds it back.
 

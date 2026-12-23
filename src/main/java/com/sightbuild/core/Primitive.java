@@ -28,6 +28,8 @@ public enum Primitive {
 			"pitched stair roof with ridge and closed gable ends; block is the stairs; axis \"x\"|\"z\" is the ridge direction"),
 	LEAN_TO_ROOF("lean_to_roof", "x1 z1 x2 z2 y facing", "trim gable eaveTrim", true, false,
 			"single-slope stair roof; facing north|south|east|west is the LOW edge, rising 1 per row away from it"),
+	GROUND("ground", "x1 z1 x2 z2 y", "top blend", true, true,
+			"terraform: each column's ground top becomes y, filled with BLOCK or dug down; top is the surface block; blend N slopes N columns around it back to the existing ground"),
 	HOLLOW_BOX("hollow_box", "x1 y1 z1 x2 y2 z2", "", false, false, "closed shell");
 
 	public final String id;

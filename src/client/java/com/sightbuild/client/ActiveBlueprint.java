@@ -23,8 +23,13 @@ public class ActiveBlueprint {
 	public final GenerationUsage usage;
 	public final String usageText;
 	public final BlockPos anchor;
+	/** every cell the plan changes: a block to place, or air for a cell to empty. */
 	public final Map<BlockPos, BlockState> blocks;
 	public final Map<String, Integer> requiredBaseBlocks;
+	/** planned changes left out because they would destroy a container, bedrock or a fluid. */
+	public final int kept;
+	/** planned block ids the game does not know. */
+	public final int invalid;
 
 	private ActiveBlueprint(
 			String name,
@@ -33,7 +38,9 @@ public class ActiveBlueprint {
 			GenerationUsage usage,
 			BlockPos anchor,
 			Map<BlockPos, BlockState> blocks,
-			Map<String, Integer> requiredBaseBlocks
+			Map<String, Integer> requiredBaseBlocks,
+			int kept,
+			int invalid
 	) {
 		this.name = name;
 		this.summary = summary;
@@ -43,6 +50,8 @@ public class ActiveBlueprint {
 		this.anchor = anchor;
 		this.blocks = blocks;
 		this.requiredBaseBlocks = requiredBaseBlocks;
+		this.kept = kept;
+		this.invalid = invalid;
 	}
 
 	public static ActiveBlueprint fromCompiled(BuildPlan.CompiledPlan compiled, BlockPos anchor, ClientLevel level,
@@ -50,17 +59,52 @@ public class ActiveBlueprint {
 		Map<BlockPos, BlockState> resolved = new LinkedHashMap<>();
 		Map<String, Integer> required = new LinkedHashMap<>();
 		var blockLookup = level.holderLookup(Registries.BLOCK);
+		int kept = 0, invalid = 0;
 
+		for (BuildPlan.RelPos rel : compiled.removals()) {
+			BlockPos worldPos = anchor.offset(rel.x(), rel.y(), rel.z());
+			BlockState actual = level.getBlockState(worldPos);
+			if (actual.isAir()) continue;
+			if (protectedBlock(level, worldPos, actual)) {
+				kept++;
+				continue;
+			}
+			resolved.put(worldPos, Blocks.AIR.defaultBlockState());
+		}
 		for (Map.Entry<BuildPlan.RelPos, String> entry : compiled.blocks().entrySet()) {
 			BuildPlan.RelPos rel = entry.getKey();
 			BlockState state = parseBlockState(entry.getValue(), blockLookup);
+			if (state == null) invalid++;
 			if (state == null || state.isAir()) continue;
 			BlockPos worldPos = anchor.offset(rel.x(), rel.y(), rel.z());
+			BlockState actual = level.getBlockState(worldPos);
+			if (!actual.equals(state) && actual.getFluidState().isEmpty() && protectedBlock(level, worldPos, actual)) {
+				kept++;
+				continue;
+			}
 			resolved.put(worldPos, state);
 			String baseId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
 			required.merge(baseId, 1, Integer::sum);
 		}
-		return new ActiveBlueprint(compiled.name(), compiled.summary(), designedBy, usage, anchor, resolved, required);
+		return new ActiveBlueprint(compiled.name(), compiled.summary(), designedBy, usage, anchor, resolved, required, kept, invalid);
+	}
+
+	/**
+	 * blocks a plan never removes or replaces: anything holding a block entity (chests, furnaces, beds, signs,
+	 * spawners), blocks that cannot be broken, and fluids, which flow back into any dug cell.
+	 */
+	static boolean protectedBlock(net.minecraft.world.level.BlockGetter level, BlockPos pos, BlockState state) {
+		return state.hasBlockEntity() || state.getDestroySpeed(level, pos) < 0 || !state.getFluidState().isEmpty();
+	}
+
+	/** whether a cell already holds what the plan wants there; a cell to empty counts once only air or fluid is left. */
+	static boolean done(BlockState actual, BlockState expected) {
+		return expected.isAir() ? actual.isAir() || !actual.getFluidState().isEmpty() : actual.getBlock() == expected.getBlock();
+	}
+
+	/** cells this blueprint empties. */
+	public int removals() {
+		return (int) blocks.values().stream().filter(BlockState::isAir).count();
 	}
 
 	/** Existing matching blocks need no inventory item and no placement action. */
@@ -68,23 +112,15 @@ public class ActiveBlueprint {
 		Map<BlockPos, BlockState> remaining = new LinkedHashMap<>();
 		Map<String, Integer> required = new LinkedHashMap<>();
 		for (var entry : blocks.entrySet()) {
-			if (level.hasChunkAt(entry.getKey()) && level.getBlockState(entry.getKey()).equals(entry.getValue())) continue;
-			remaining.put(entry.getKey(), entry.getValue());
-			required.merge(BuiltInRegistries.BLOCK.getKey(entry.getValue().getBlock()).toString(), 1, Integer::sum);
+			BlockState expected = entry.getValue();
+			if (level.hasChunkAt(entry.getKey())) {
+				BlockState actual = level.getBlockState(entry.getKey());
+				if (expected.isAir() ? actual.isAir() : actual.equals(expected)) continue;
+			}
+			remaining.put(entry.getKey(), expected);
+			if (!expected.isAir()) required.merge(BuiltInRegistries.BLOCK.getKey(expected.getBlock()).toString(), 1, Integer::sum);
 		}
-		return new ActiveBlueprint(name, summary, designedBy, usage, anchor, remaining, required);
-	}
-
-	/** the same blueprint without the given cells, with its material counts recomputed. */
-	ActiveBlueprint without(java.util.Set<BlockPos> cells) {
-		Map<BlockPos, BlockState> remaining = new LinkedHashMap<>();
-		Map<String, Integer> required = new LinkedHashMap<>();
-		for (var entry : blocks.entrySet()) {
-			if (cells.contains(entry.getKey())) continue;
-			remaining.put(entry.getKey(), entry.getValue());
-			required.merge(BuiltInRegistries.BLOCK.getKey(entry.getValue().getBlock()).toString(), 1, Integer::sum);
-		}
-		return new ActiveBlueprint(name, summary, designedBy, usage, anchor, remaining, required);
+		return new ActiveBlueprint(name, summary, designedBy, usage, anchor, remaining, required, kept, invalid);
 	}
 
 	private static BlockState parseBlockState(
@@ -130,14 +166,14 @@ public class ActiveBlueprint {
 		for (Map.Entry<BlockPos, BlockState> entry : blocks.entrySet()) {
 			BlockState actual = level.getBlockState(entry.getKey());
 			BlockState expected = entry.getValue();
-			if (actual.getBlock() == expected.getBlock()) {
+			if (done(actual, expected)) {
 				placed++;
 			} else {
 				remaining++;
 				if (!actual.isAir() && !actual.canBeReplaced()) {
 					wrong++;
 				}
-				if (includeRemainingByBlock) {
+				if (includeRemainingByBlock && !expected.isAir()) {
 					String baseId = BuiltInRegistries.BLOCK.getKey(expected.getBlock()).toString();
 					remainingByBlock.merge(baseId, 1, Integer::sum);
 				}

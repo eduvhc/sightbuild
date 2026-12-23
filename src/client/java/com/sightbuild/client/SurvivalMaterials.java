@@ -23,7 +23,8 @@ final class SurvivalMaterials {
 			"obsidian", "quartz_block", "smooth_quartz", "calcite", "prismarine", "prismarine_bricks",
 			"dark_prismarine", "blackstone", "polished_blackstone", "polished_blackstone_bricks",
 			"nether_bricks", "red_nether_bricks", "end_stone", "end_stone_bricks", "purpur_block",
-			"glass", "tinted_glass", "terracotta", "dirt", "coarse_dirt", "moss_block",
+			"glass", "tinted_glass", "terracotta", "dirt", "coarse_dirt", "moss_block", "grass_block", "podzol",
+			"rooted_dirt", "packed_mud", "mud",
 			"glowstone", "sea_lantern", "shroomlight", "ochre_froglight", "verdant_froglight", "pearlescent_froglight",
 			"torch", "soul_torch", "lantern", "soul_lantern");
 
