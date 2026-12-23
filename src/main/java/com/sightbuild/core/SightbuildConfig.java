@@ -31,7 +31,8 @@ public class SightbuildConfig {
 	public static final int DEFAULT_MAX_TOKENS = 64000;
 	/** the default before v0.2.0; configs still holding it are moved to {@link #DEFAULT_MAX_TOKENS}. */
 	static final int LEGACY_MAX_TOKENS = 16384;
-	public static final String DEFAULT_EFFORT = "high";
+	/** thinking is most of a build's time, so the default asks for less of it; /sightbuild effort high asks for more. */
+	public static final String DEFAULT_EFFORT = "medium";
 
 	public String apiKey = "";
 	public String geminiApiKey = "";
