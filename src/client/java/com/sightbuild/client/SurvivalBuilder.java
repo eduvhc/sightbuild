@@ -25,6 +25,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -92,7 +94,7 @@ final class SurvivalBuilder {
 
 	private static Validation inspect(Minecraft client, ActiveBlueprint plan, Consumer<Work> onRemaining) {
 		Map<String, Integer> materials = new LinkedHashMap<>();
-		Map<Block, Boolean> harvestable = new java.util.HashMap<>();
+		Map<Block, Boolean> harvestable = new HashMap<>();
 		Inventory inventory = client.player.getInventory();
 		int remaining = 0;
 		for (var entry : plan.blocks.entrySet()) {
@@ -172,7 +174,7 @@ final class SurvivalBuilder {
 			return;
 		}
 		// top down, so nothing falls into a dug cell, then by where the player looks
-		diggable.sort(java.util.Comparator.comparingInt((Candidate c) -> -c.pos().getY()).thenComparing(Candidate::priority));
+		diggable.sort(Comparator.comparingInt((Candidate c) -> -c.pos().getY()).thenComparing(Candidate::priority));
 		for (Candidate candidate : diggable) {
 			if (visibleFace(player, candidate.pos()) == null) continue;
 			focus = candidate.pos();
@@ -184,7 +186,7 @@ final class SurvivalBuilder {
 		}
 		// the crosshair's block first, then the lowest layer, farthest first, so a placed block never hides the
 		// support face of one still to place behind it
-		reachable.sort(java.util.Comparator.comparing((Candidate c) -> !c.priority().crosshair())
+		reachable.sort(Comparator.comparing((Candidate c) -> !c.priority().crosshair())
 				.thenComparingInt(c -> c.pos().getY())
 				.thenComparing(c -> -c.priority().distanceSquared()));
 		for (Candidate candidate : reachable) {
@@ -322,7 +324,7 @@ final class SurvivalBuilder {
 			ItemStack stack, BlockHitResult aimedHit) {
 		Vec3 eye = player.getEyePosition();
 		double reach = player.blockInteractionRange();
-		if (!level.getEntities((Entity) null, new AABB(pos), entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return null;
+		if (!level.getEntities((Entity) null, new AABB(pos), entity -> entity.isAlive() && entity.blocksBuilding).isEmpty()) return null;
 		if (aimedHit != null && aimedHit.getBlockPos().relative(aimedHit.getDirection()).equals(pos)
 				&& eye.distanceToSqr(aimedHit.getLocation()) <= reach * reach
 				&& usableSupport(pos, expected, aimedHit.getDirection())) {
@@ -419,11 +421,7 @@ final class SurvivalBuilder {
 	}
 
 	void stop() {
-		if (digging != null) {
-			Minecraft client = Minecraft.getInstance();
-			if (client.gameMode != null) client.gameMode.stopDestroyBlock();
-		}
-		digging = null;
+		stopDigging(Minecraft.getInstance());
 		blueprint = null;
 		level = null;
 		pending = null;

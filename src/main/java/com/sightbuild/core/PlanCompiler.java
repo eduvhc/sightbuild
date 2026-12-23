@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.IntBinaryOperator;
 
 import static com.sightbuild.core.BlockSpec.baseBlockId;
@@ -81,24 +82,23 @@ final class PlanCompiler {
 		Primitive primitive = op == null ? null : Primitive.named(op.type);
 		if (primitive == null) return;
 		switch (primitive) {
+			case SET -> withBlock(op, state -> putBlock(op.x, op.y, op.z, state));
+			case BOX -> withBlock(op, state -> fillBox(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, state));
+			case HOLLOW_BOX -> withBlock(op, state -> fillBox(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, state));
+			case WALLS -> withBlock(op, state -> fillWalls(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state));
+			case PILLARS -> withBlock(op, state -> fillPillars(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state));
+			case LINE -> withBlock(op, state -> drawLine(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state));
+			case CYLINDER -> withBlock(op, state -> drawCylinder(op.x, op.y, op.z, op.radius, op.height, op.hollow, state));
 			case GABLE_ROOF -> drawGableRoof(op);
 			case LEAN_TO_ROOF -> drawLeanToRoof(op);
 			case GROUND -> drawGround(op);
-			default -> {
-				String state = resolveBlock(op.block);
-				if (state == null || state.isBlank()) return;
-				switch (primitive) {
-					case SET -> putBlock(op.x, op.y, op.z, state);
-					case BOX -> fillBox(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, false, state);
-					case HOLLOW_BOX -> fillBox(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, true, state);
-					case WALLS -> fillWalls(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
-					case PILLARS -> fillPillars(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
-					case LINE -> drawLine(op.x1, op.y1, op.z1, op.x2, op.y2, op.z2, state);
-					case CYLINDER -> drawCylinder(op.x, op.y, op.z, op.radius, op.height, op.hollow, state);
-					default -> {}
-				}
-			}
 		}
+	}
+
+	/** draws with the op's block, and skips the op when that names nothing usable. */
+	private void withBlock(BuildOp op, Consumer<String> draw) {
+		String state = resolveBlock(op.block);
+		if (state != null && !state.isBlank()) draw.accept(state);
 	}
 
 	/**

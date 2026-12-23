@@ -4,6 +4,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.IntBinaryOperator;
 import java.util.stream.Collectors;
 
@@ -299,11 +302,11 @@ public final class BuildPrompt {
 			sb.append("EXISTING: nothing built here; only natural terrain\n");
 			return;
 		}
-		Map<Integer, Map<String, Map<Integer, java.util.TreeSet<Integer>>>> layers = new java.util.TreeMap<>(
+		Map<Integer, Map<String, Map<Integer, TreeSet<Integer>>>> layers = new TreeMap<>(
 				(a, b) -> Math.abs(a) != Math.abs(b) ? Integer.compare(Math.abs(a), Math.abs(b)) : Integer.compare(b, a));
-		existing.forEach((pos, id) -> layers.computeIfAbsent(pos.y(), y -> new java.util.TreeMap<>())
-				.computeIfAbsent(id, i -> new java.util.TreeMap<>())
-				.computeIfAbsent(pos.z(), z -> new java.util.TreeSet<>()).add(pos.x()));
+		existing.forEach((pos, id) -> layers.computeIfAbsent(pos.y(), y -> new TreeMap<>())
+				.computeIfAbsent(id, i -> new TreeMap<>())
+				.computeIfAbsent(pos.z(), z -> new TreeSet<>()).add(pos.x()));
 		List<String> lines = new ArrayList<>();
 		layers.forEach((y, blocks) -> blocks.forEach((id, rows) -> {
 			List<Integer> zs = new ArrayList<>(rows.keySet());
@@ -323,7 +326,7 @@ public final class BuildPrompt {
 	}
 
 	/** sorted xs as comma-separated runs, e.g. {@code -3..1,4}. */
-	private static String runs(java.util.SortedSet<Integer> xs) {
+	private static String runs(SortedSet<Integer> xs) {
 		List<String> out = new ArrayList<>();
 		Integer start = null, prev = null;
 		for (int x : xs) {

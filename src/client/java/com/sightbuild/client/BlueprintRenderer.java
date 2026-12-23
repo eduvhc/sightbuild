@@ -17,7 +17,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -44,6 +43,44 @@ public final class BlueprintRenderer {
 
 	private record GhostBlock(BlockPos pos, boolean wrong, boolean hasBlock, boolean focused) {}
 
+	/** the unfinished cells the hologram draws and the HUD counts, worked out once a tick since the world changes no faster. */
+	private record View(ActiveBlueprint blueprint, List<GhostBlock> ghosts, int toDig) {}
+
+	private static View view;
+
+	/** recomputes the view; the client calls it every tick, and frames in between reuse it. */
+	static void refresh(Minecraft client) {
+		ActiveBlueprint blueprint = SightbuildClient.getActiveBlueprint();
+		view = blueprint == null || client.level == null || client.player == null ? null : compute(client, blueprint);
+	}
+
+	private static View view(Minecraft client, ActiveBlueprint blueprint) {
+		View current = view;
+		if (current == null || current.blueprint() != blueprint) view = current = compute(client, blueprint);
+		return current;
+	}
+
+	private static View compute(Minecraft client, ActiveBlueprint blueprint) {
+		Set<Block> owned = new HashSet<>();
+		Inventory inv = client.player.getInventory();
+		for (int i = 0, size = inv.getContainerSize(); i < size; i++) {
+			if (inv.getItem(i).getItem() instanceof BlockItem blockItem) owned.add(blockItem.getBlock());
+		}
+		List<GhostBlock> ghosts = new ArrayList<>();
+		int toDig = 0;
+		BlockPos target = SightbuildClient.getBuildTarget();
+		for (Map.Entry<BlockPos, BlockState> entry : blueprint.blocks.entrySet()) {
+			BlockPos pos = entry.getKey();
+			BlockState expected = entry.getValue();
+			BlockState actual = client.level.getBlockState(pos);
+			if (ActiveBlueprint.done(actual, expected)) continue;
+			boolean wrong = SurvivalBuilder.needsDig(actual, expected);
+			if (wrong) toDig++;
+			ghosts.add(new GhostBlock(pos, wrong, owned.contains(expected.getBlock()), pos.equals(target)));
+		}
+		return new View(blueprint, ghosts, toDig);
+	}
+
 	private static void onCollectSubmits(LevelRenderContext context) {
 		ActiveBlueprint blueprint = SightbuildClient.getActiveBlueprint();
 		if (blueprint == null) return;
@@ -53,26 +90,7 @@ public final class BlueprintRenderer {
 		LocalPlayer player = client.player;
 		if (level == null || player == null) return;
 
-		Set<Block> ownedBlocks = new HashSet<>();
-		Inventory inv = player.getInventory();
-		for (int i = 0, size = inv.getContainerSize(); i < size; i++) {
-			ItemStack stack = inv.getItem(i);
-			if (!stack.isEmpty() && stack.getCount() > 0 && stack.getItem() instanceof BlockItem blockItem) {
-				ownedBlocks.add(blockItem.getBlock());
-			}
-		}
-
-		List<GhostBlock> ghosts = new ArrayList<>();
-		BlockPos target = SightbuildClient.getBuildTarget();
-		for (Map.Entry<BlockPos, BlockState> entry : blueprint.blocks.entrySet()) {
-			BlockPos pos = entry.getKey();
-			BlockState expected = entry.getValue();
-			BlockState actual = level.getBlockState(pos);
-			if (ActiveBlueprint.done(actual, expected)) continue;
-			boolean wrong = SurvivalBuilder.needsDig(actual, expected);
-			boolean hasBlock = ownedBlocks.contains(expected.getBlock());
-			ghosts.add(new GhostBlock(pos, wrong, hasBlock, pos.equals(target)));
-		}
+		List<GhostBlock> ghosts = view(client, blueprint).ghosts();
 		if (ghosts.isEmpty()) return;
 
 		Vec3 cam = context.levelState().cameraRenderState.pos;
@@ -127,7 +145,7 @@ public final class BlueprintRenderer {
 		if (client.level == null || client.player == null) return;
 
 		Font font = client.font;
-		SightbuildClient.GenerationStatus gen = SightbuildClient.getGenerationStatus();
+		PlanRequest.Status gen = SightbuildClient.getGenerationStatus();
 		if (gen.active()) {
 			renderGeneratingHud(gui, font, gen);
 			return;
@@ -136,15 +154,14 @@ public final class BlueprintRenderer {
 		ActiveBlueprint blueprint = SightbuildClient.getActiveBlueprint();
 		if (blueprint == null) return;
 
-		ActiveBlueprint.Progress progress = blueprint.computeSummary(client.level);
-		int pct = progress.total() == 0 ? 100 : (progress.placed() * 100) / progress.total();
+		View current = view(client, blueprint);
+		int total = blueprint.blocks.size();
+		int placed = total - current.ghosts().size();
+		int pct = total == 0 ? 100 : placed * 100 / total;
 
 		String buildHint = buildTargetHint(client, blueprint);
 		String targetHint = buildHint != null ? buildHint : findLookedAtHint(client, blueprint);
-		String stats = progress.placed() + " / " + progress.total() + " cells (" + pct + "%)";
-		if (progress.wrong() > 0) {
-			stats += "  [" + progress.wrong() + " to dig]";
-		}
+		String stats = placed + " / " + total + " cells (" + pct + "%)" + (current.toDig() > 0 ? "  [" + current.toDig() + " to dig]" : "");
 		int contentWidth = Math.max(font.width(blueprint.name), font.width(stats));
 		contentWidth = Math.max(contentWidth, font.width(blueprint.designedBy));
 		contentWidth = Math.max(contentWidth, font.width(blueprint.usageText));
@@ -180,7 +197,7 @@ public final class BlueprintRenderer {
 		}
 	}
 
-	private static void renderGeneratingHud(GuiGraphicsExtractor gui, Font font, SightbuildClient.GenerationStatus gen) {
+	private static void renderGeneratingHud(GuiGraphicsExtractor gui, Font font, PlanRequest.Status gen) {
 		long elapsedMs = Math.max(0L, System.currentTimeMillis() - gen.startedAtMs());
 		String elapsed = String.format("%.1fs", elapsedMs / 1000.0);
 		String[] dots = {"", ".", "..", "..."};

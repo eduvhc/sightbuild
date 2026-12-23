@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 final class LocalCli {
 	enum Tool {
@@ -37,7 +39,7 @@ final class LocalCli {
 	 * finding a CLI and checking its sign-in start two or three processes, about 1 s for Codex and 2 s for Claude
 	 * Code, so they run once per game session; a failed request forgets the result and the next one checks again.
 	 */
-	private static final Map<Tool, Verified> VERIFIED = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final Map<Tool, Verified> VERIFIED = new ConcurrentHashMap<>();
 
 	private LocalCli() {}
 
@@ -176,7 +178,7 @@ final class LocalCli {
 		String suffix = windows ? ".exe" : "";
 		Set<Path> dirs = new LinkedHashSet<>();
 		String inherited = env(environment, "PATH");
-		for (String entry : inherited.split(java.util.regex.Pattern.quote(separator))) {
+		for (String entry : inherited.split(Pattern.quote(separator))) {
 			add(dirs, path(entry));
 		}
 		add(dirs, home.resolve(".local/bin"));

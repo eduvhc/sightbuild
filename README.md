@@ -83,9 +83,10 @@ When playing in Survival, AI requests use the exact quantities of supported buil
 in the main inventory and hotbar. The complete scanned placement area identifies occupied
 blocks at every height. A plan builds in air where it can, and replaces or digs out occupied cells
 where the request needs it, such as improving an existing build or levelling a pad. The model
-chooses from the available lighting items and omits lighting if none are owned. If the first
-plan conflicts with the inventory, or digs a block no tool you carry can harvest, SightBuild requests one revised
-design before rejecting it. Common full building blocks, ground blocks such as dirt and grass, standing
+chooses from the available lighting items and omits lighting if none are owned. In either mode, when
+the game cannot use a plan, because it cannot be parsed, conflicts with the inventory or digs a block no tool you
+carry can harvest, SightBuild rescans the site and sends the reason back to the model, which corrects its own design.
+It gives up after three attempts. Common full building blocks, ground blocks such as dirt and grass, standing
 torches and standing lanterns are supported for automatic placement, with no assumed crafting or gathering.
 Dug blocks drop as usual, but plans never count on them.
 
@@ -241,9 +242,26 @@ Everything a model reads is built in `BuildPrompt`, so Claude, Gemini, ChatGPT a
 - In Survival, `PLACEMENT` gives the exact occupied cells: each column's ground height plus anything occupied above it.
 - Block ids leave out the `minecraft:` prefix, and the parser adds it back.
 
-`Primitive` lists every operation a model may write, with its argument order and description. The parser, the compiler and the prompt's operation table all read that list. Adding a primitive takes a new constant there and a case in `BuildPlan.compile`; the compiler's exhaustive switch flags the missing case. Plans in the older object form (`{"type":"box","block":...}`) still parse.
+`Primitive` lists every operation a model may write, with its argument order and description. The parser, the compiler and the prompt's operation table all read that list. Adding a primitive takes a new constant there and a case in `PlanCompiler.draw`, whose exhaustive switch flags the missing case. Plans in the older object form (`{"type":"box","block":...}`) still parse.
 
 A new provider implements `BuildModelClient`. It sends `BuildPrompt.system(context)` and `BuildPrompt.user(context, prompt, maxBlocks)`, then hands the reply to `BuildPlan.fromProviderResponse`. `ProviderSupport` has the shared streaming progress, timeouts and error helpers. `PromptBudgetTest` fails when a prompt grows past its size budget, and it writes every prompt to `build/prompts/` so you can read them.
+
+## Code layout
+
+`src/main` is plain Java, with no Minecraft classes, so the eval harness and unit tests run it directly:
+
+- `BuildContext` is what the scan found. `BuildPrompt` turns it into the prompt.
+- `BuildModelClient` and its implementations ask one provider each. `BuildModels` picks the client for a model id.
+- `BuildPlan` is the model's JSON. `PlanCompiler` expands its ops into cells, `BlockSpec` reads block states and `mix(...)` textures, and `DemoPlan` is the offline shelter.
+
+`src/client` holds the mod, with one job per class:
+
+- `SightbuildClient` holds the mod's state: its settings, the blueprint bound to its world, and the request in flight.
+- `SightbuildCommands` is the `/sightbuild` command tree.
+- `PlanRequest` takes one prompt through scan, model, load and correction. `ContextScanner` reads the world into a `BuildContext`.
+- `PlanLoader` compiles a plan at the site, checks it in Survival and makes it the active `ActiveBlueprint`.
+- `SurvivalBuilder` mines and places through normal player packets. `CreativeBuilder` builds everything at once.
+- `BlueprintRenderer` draws the hologram and the HUD from a view it works out once a tick, rather than every frame.
 
 ---
 

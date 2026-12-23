@@ -183,7 +183,7 @@ public final class RenovationGameTest implements FabricClientGameTest {
 			BlockPos anchor = new BlockPos(ctx.anchorX(), ctx.anchorY(), ctx.anchorZ());
 			expect(anchor.getY() == ANCHOR_Y, "the player aims at the site's centre, anchor " + anchor);
 			var source = (FabricClientCommandSource) client.getConnection().getSuggestionsProvider();
-			return SightbuildClient.applyPlan(source, ctx, BuildPlan.fromJson(json), "test", null, new SightbuildConfig());
+			return PlanLoader.load(source, ctx, BuildPlan.fromJson(json), "test", null, new SightbuildConfig());
 		});
 	}
 

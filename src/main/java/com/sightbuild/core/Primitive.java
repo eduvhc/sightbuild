@@ -10,7 +10,7 @@ import java.util.stream.Collectors;
  * Every build operation a model may write, in one place.
  *
  * <p>The parser, the compiler and the prompt all read this list, so a new primitive is one constant here plus
- * one case in {@link BuildPlan#compile}; the compiler's exhaustive switch points at the missing case.
+ * one case in {@link PlanCompiler}; its exhaustive switch points at the missing case.
  *
  * <p>An op is written as a compact JSON array, {@code [type, block, args..., {options}]}: {@link #args} names the
  * {@link BuildPlan.BuildOp} field each positional value fills, trailing args may be omitted, and the optional
