@@ -129,19 +129,14 @@ public class ClaudeBuildClient implements BuildModelClient {
 	}
 
 	static StreamResult parseSseStream(Stream<String> lines, String label, ProgressListener cb) {
-		ProviderSupport.PlanText plan = new ProviderSupport.PlanText();
-		StringBuilder thinkingBuf = new StringBuilder();
-		String stopReason = "unknown";
-		String errorMessage = null;
-		int eventCount = 0;
-
+		Events events = new Events(label, cb);
 		var iterator = lines.iterator();
 		while (iterator.hasNext()) {
 			String line = iterator.next();
 			if (line == null || line.isEmpty() || line.startsWith(":")) continue;
 
 			// a proxy may answer with one plain json response instead of an event stream
-			if (eventCount == 0 && line.trim().startsWith("{")) {
+			if (events.count == 0 && line.trim().startsWith("{")) {
 				StringBuilder full = new StringBuilder(line);
 				while (iterator.hasNext()) full.append('\n').append(iterator.next());
 				return parsePlainResponse(full.toString());
@@ -157,14 +152,37 @@ public class ClaudeBuildClient implements BuildModelClient {
 			} catch (Exception ignored) {
 				continue;
 			}
-			eventCount++;
+			events.accept(evt);
+		}
+		return events.result();
+	}
 
+	/**
+	 * folds Messages API stream events into the plan text and the hud's progress. Claude Code's stream-json
+	 * output wraps the same events, so it reuses this.
+	 */
+	static final class Events {
+		private final ProviderSupport.PlanText plan = new ProviderSupport.PlanText();
+		private final StringBuilder thinking = new StringBuilder();
+		private final String label;
+		private final ProgressListener cb;
+		private String stopReason = "unknown";
+		private String errorMessage;
+		private int count;
+
+		Events(String label, ProgressListener cb) {
+			this.label = label;
+			this.cb = cb;
+		}
+
+		void accept(JsonObject evt) {
+			count++;
 			switch (str(evt, "type")) {
 				case "message_start" -> cb.onProgress("Connected to " + label, "Waiting for first tokens...", 0, 0, null);
 				case "content_block_start" -> {
 					String blockType = str(obj(evt, "content_block"), "type");
 					if ("thinking".equals(blockType)) {
-						cb.onProgress(label + " is thinking", "Planning layout & materials...", thinkingBuf.length(), plan.ops(), plan.name());
+						cb.onProgress(label + " is thinking", "Planning layout & materials...", thinking.length(), plan.ops(), plan.name());
 					} else if ("text".equals(blockType)) {
 						cb.onProgress("Designing blueprint", "Streaming build plan...", plan.text.length(), plan.ops(), plan.name());
 					}
@@ -173,9 +191,9 @@ public class ClaudeBuildClient implements BuildModelClient {
 					JsonObject delta = obj(evt, "delta");
 					switch (str(delta, "type")) {
 						case "thinking_delta" -> {
-							thinkingBuf.append(str(delta, "thinking"));
-							cb.onProgress(label + " is thinking", ProviderSupport.lastLineSnippet(thinkingBuf, 38),
-									thinkingBuf.length(), plan.ops(), plan.name());
+							thinking.append(str(delta, "thinking"));
+							cb.onProgress(label + " is thinking", ProviderSupport.lastLineSnippet(thinking, 38),
+									thinking.length(), plan.ops(), plan.name());
 						}
 						case "text_delta" -> plan.append(str(delta, "text"), cb);
 						case "input_json_delta" -> plan.append(str(delta, "partial_json"), cb);
@@ -190,13 +208,15 @@ public class ClaudeBuildClient implements BuildModelClient {
 				}
 				case "error" -> {
 					JsonObject err = obj(evt, "error");
-					errorMessage = err != null ? str(err, "message") : data;
+					errorMessage = err != null ? str(err, "message") : evt.toString();
 				}
 				default -> {}
 			}
 		}
 
-		return new StreamResult(plan.text.toString(), thinkingBuf.length(), plan.ops(), plan.name(), stopReason, errorMessage, eventCount);
+		StreamResult result() {
+			return new StreamResult(plan.text.toString(), thinking.length(), plan.ops(), plan.name(), stopReason, errorMessage, count);
+		}
 	}
 
 	JsonObject buildRequestPayload(SightbuildConfig config, BuildContext context, String userPrompt, boolean stream) {

@@ -39,14 +39,15 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				var arguments = new ArrayList<>(List.of("--print", "--safe-mode", "--strict-mcp-config",
 						"--tools", "", "--disallowedTools", "*", "--disable-slash-commands",
 						"--no-session-persistence", "--model", model, "--max-turns", "1",
-						"--output-format", "json", "--system-prompt-file", system.toString()));
+						"--output-format", "stream-json", "--verbose", "--include-partial-messages",
+						"--system-prompt-file", system.toString()));
 				if (!effort.isBlank()) arguments.addAll(List.of("--effort", effort));
 				progress.onProgress("Waiting for Claude Code", model, 0, 0, "");
-				if (LocalModelProcess.run(executable, arguments, directory, input, output,
-						CREDENTIAL_ENV, false, 240) != 0) {
+				ClaudeBuildClient.Events events = new ClaudeBuildClient.Events("Claude Code", progress);
+				if (LocalModelProcess.run(executable, arguments, directory, input, output, CREDENTIAL_ENV, false,
+						REQUEST_TIMEOUT_SECONDS, line -> streamEvent(line, events)) != 0) {
 					if (Files.isRegularFile(output)) {
-						JsonObject failure = readOptionalResponse(output);
-						LocalCli.forget(LocalCli.Tool.CLAUDE);
+						JsonObject failure = readOptionalResult(output);
 						if (failure != null && isUsageLimit(failure)) {
 							throw new IllegalStateException("Claude Code subscription usage limit reached. Try later or switch provider.");
 						}
@@ -54,7 +55,7 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 					LocalCli.forget(LocalCli.Tool.CLAUDE);
 					throw new IllegalStateException("Claude Code could not complete the request. Check your sign-in and usage in Claude Code.");
 				}
-				JsonObject response = readResponse(output);
+				JsonObject response = readResult(output);
 				if (!"success".equals(ProviderSupport.str(response, "subtype"))
 						|| "true".equals(ProviderSupport.str(response, "is_error"))) {
 					LocalCli.forget(LocalCli.Tool.CLAUDE);
@@ -101,9 +102,33 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				|| "usage_limit_reached".equals(ProviderSupport.str(response, "api_error"));
 	}
 
-	private static JsonObject readOptionalResponse(Path path) {
+	/** hands one stream-json line to the hud when it wraps a Messages API event. */
+	static void streamEvent(String line, ClaudeBuildClient.Events events) {
+		JsonObject message = JsonParser.parseString(line).getAsJsonObject();
+		JsonObject event = ProviderSupport.obj(message, "event");
+		if ("stream_event".equals(ProviderSupport.str(message, "type")) && event != null) events.accept(event);
+	}
+
+	/** stream-json writes a line per token, thinking included, so a full run is far larger than its reply. */
+	private static final long STREAM_LIMIT_BYTES = 64L * 1024 * 1024;
+
+	/** the last {@code result} message of a stream-json run, which carries the reply, status and usage. */
+	static JsonObject readResult(Path path) throws IOException {
+		List<String> lines = LocalModelProcess.readText(path, STREAM_LIMIT_BYTES).lines().toList();
+		for (String line : lines.reversed()) {
+			try {
+				JsonObject message = JsonParser.parseString(line).getAsJsonObject();
+				if ("result".equals(ProviderSupport.str(message, "type"))) return message;
+			} catch (RuntimeException ignored) {
+				// other lines are progress events or diagnostics
+			}
+		}
+		throw new IllegalStateException("Could not read the response from Claude Code.");
+	}
+
+	private static JsonObject readOptionalResult(Path path) {
 		try {
-			return readResponse(path);
+			return readResult(path);
 		} catch (IOException | IllegalStateException ignored) {
 			return null;
 		}
