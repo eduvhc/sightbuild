@@ -33,19 +33,7 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				Path input = directory.resolve("request.txt");
 				Path output = directory.resolve("response.json");
 				Path system = directory.resolve("instructions.txt");
-				LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CLAUDE, configuredExecutable,
-						directory, output, CREDENTIAL_ENV);
-				progress.onProgress("Checking Claude Code sign-in", "", 0, 0, "");
-				if (LocalModelProcess.run(executable, List.of("auth", "status"), directory, null, output,
-						CREDENTIAL_ENV, false, 15) != 0) {
-					throw new IllegalStateException("Sign in to Claude Code with your Claude account, then retry.");
-				}
-				JsonObject account = readResponse(output);
-				if (!"true".equals(ProviderSupport.str(account, "loggedIn"))
-						|| !"claude.ai".equals(ProviderSupport.str(account, "authMethod"))
-						|| !"firstParty".equals(ProviderSupport.str(account, "apiProvider"))) {
-					throw new IllegalStateException("Claude Code needs a Claude subscription sign-in for this mode.");
-				}
+				LocalCli.Invocation executable = signedIn(configuredExecutable, directory, output, progress);
 				Files.writeString(system, BuildPrompt.system(context));
 				Files.writeString(input, prompt);
 				var arguments = new ArrayList<>(List.of("--print", "--safe-mode", "--strict-mcp-config",
@@ -58,15 +46,18 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 						CREDENTIAL_ENV, false, 240) != 0) {
 					if (Files.isRegularFile(output)) {
 						JsonObject failure = readOptionalResponse(output);
+						LocalCli.forget(LocalCli.Tool.CLAUDE);
 						if (failure != null && isUsageLimit(failure)) {
 							throw new IllegalStateException("Claude Code subscription usage limit reached. Try later or switch provider.");
 						}
 					}
+					LocalCli.forget(LocalCli.Tool.CLAUDE);
 					throw new IllegalStateException("Claude Code could not complete the request. Check your sign-in and usage in Claude Code.");
 				}
 				JsonObject response = readResponse(output);
 				if (!"success".equals(ProviderSupport.str(response, "subtype"))
 						|| "true".equals(ProviderSupport.str(response, "is_error"))) {
+					LocalCli.forget(LocalCli.Tool.CLAUDE);
 					throw new IllegalStateException("Claude Code returned an unsuccessful response.");
 				}
 				String text = ProviderSupport.str(response, "result");
@@ -75,11 +66,33 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {
+				LocalCli.forget(LocalCli.Tool.CLAUDE);
 				throw new IllegalStateException("Could not run Claude Code. Check that the local CLI is installed.");
 			} finally {
 				LocalModelProcess.cleanUp(directory, "request.txt", "instructions.txt", "response.json");
 			}
 		});
+	}
+
+	/** the Claude Code to run, checked for a Claude subscription sign-in once per session. */
+	private static LocalCli.Invocation signedIn(String configured, Path directory, Path output,
+			ProgressListener progress) throws IOException {
+		LocalCli.Invocation known = LocalCli.verified(LocalCli.Tool.CLAUDE, configured);
+		if (known != null) return known;
+		LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CLAUDE, configured, directory, output, CREDENTIAL_ENV);
+		progress.onProgress("Checking Claude Code sign-in", "", 0, 0, "");
+		if (LocalModelProcess.run(executable, List.of("auth", "status"), directory, null, output,
+				CREDENTIAL_ENV, false, 15) != 0) {
+			throw new IllegalStateException("Sign in to Claude Code with your Claude account, then retry.");
+		}
+		JsonObject account = readResponse(output);
+		if (!"true".equals(ProviderSupport.str(account, "loggedIn"))
+				|| !"claude.ai".equals(ProviderSupport.str(account, "authMethod"))
+				|| !"firstParty".equals(ProviderSupport.str(account, "apiProvider"))) {
+			throw new IllegalStateException("Claude Code needs a Claude subscription sign-in for this mode.");
+		}
+		LocalCli.remember(LocalCli.Tool.CLAUDE, configured, executable);
+		return executable;
 	}
 
 	static boolean isUsageLimit(JsonObject response) {

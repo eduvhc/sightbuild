@@ -32,14 +32,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 				Path input = directory.resolve("request.txt");
 				Path status = directory.resolve("status.txt");
 				Path response = directory.resolve("blueprint.json");
-				LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CODEX, configuredExecutable,
-						directory, status, CREDENTIAL_ENV);
-				progress.onProgress("Checking ChatGPT sign-in", "", 0, 0, "");
-				if (LocalModelProcess.run(executable, List.of("login", "status"), directory, null, status,
-						CREDENTIAL_ENV, true, 15) != 0
-						|| !LocalModelProcess.readText(status).contains("Logged in using ChatGPT")) {
-					throw new IllegalStateException("Sign in to Codex with your ChatGPT account, then retry.");
-				}
+				LocalCli.Invocation executable = signedIn(configuredExecutable, directory, status, progress);
 				Files.writeString(input, prompt);
 				var arguments = new ArrayList<>(List.of("exec", "--cd", directory.toString(),
 						"--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
@@ -56,6 +49,7 @@ final class ChatGptBuildClient implements BuildModelClient {
 				progress.onProgress("Waiting for ChatGPT", model, 0, 0, "");
 				if (LocalModelProcess.run(executable, arguments, directory, input, status,
 						CREDENTIAL_ENV, false, 240) != 0 || !Files.isRegularFile(response)) {
+					LocalCli.forget(LocalCli.Tool.CODEX);
 					throw new IllegalStateException("Codex could not complete the request. Check your ChatGPT sign-in and usage in Codex.");
 				}
 				String text = LocalModelProcess.readText(response);
@@ -64,11 +58,28 @@ final class ChatGptBuildClient implements BuildModelClient {
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
 				return plan;
 			} catch (IOException ex) {
+				LocalCli.forget(LocalCli.Tool.CODEX);
 				throw new IllegalStateException("Could not run Codex. Check the local CLI installation and retry.");
 			} finally {
 				LocalModelProcess.cleanUp(directory, "request.txt", "status.txt", "blueprint.json");
 			}
 		});
+	}
+
+	/** the Codex to run, checked for a ChatGPT sign-in once per session. */
+	private static LocalCli.Invocation signedIn(String configured, Path directory, Path status,
+			ProgressListener progress) throws IOException {
+		LocalCli.Invocation known = LocalCli.verified(LocalCli.Tool.CODEX, configured);
+		if (known != null) return known;
+		LocalCli.Invocation executable = LocalCli.resolve(LocalCli.Tool.CODEX, configured, directory, status, CREDENTIAL_ENV);
+		progress.onProgress("Checking ChatGPT sign-in", "", 0, 0, "");
+		if (LocalModelProcess.run(executable, List.of("login", "status"), directory, null, status,
+				CREDENTIAL_ENV, true, 15) != 0
+				|| !LocalModelProcess.readText(status).contains("Logged in using ChatGPT")) {
+			throw new IllegalStateException("Sign in to Codex with your ChatGPT account, then retry.");
+		}
+		LocalCli.remember(LocalCli.Tool.CODEX, configured, executable);
+		return executable;
 	}
 
 	static GenerationUsage readUsage(String events, String model) {
