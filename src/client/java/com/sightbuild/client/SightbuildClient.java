@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.sightbuild.core.BuildContext;
 import com.sightbuild.core.BuildPlan;
+import com.sightbuild.core.DemoPlan;
 import com.sightbuild.core.BuildModels;
 import com.sightbuild.core.BuildModelClient;
 import com.sightbuild.core.GenerationUsage;
@@ -392,7 +393,7 @@ public class SightbuildClient implements ClientModInitializer {
 				sendError(source, "Failed to scan context: " + error.getMessage());
 				return;
 			}
-			BuildPlan demo = BuildPlan.createDemoHut(buildCtx);
+			BuildPlan demo = DemoPlan.hut(buildCtx);
 			applyPlan(source, buildCtx, demo, "", demo.usage(), config);
 		}));
 	}

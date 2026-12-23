@@ -1,5 +1,6 @@
 package com.sightbuild.client;
 
+import com.sightbuild.core.BlockSpec;
 import com.sightbuild.core.BuildPlan;
 import com.sightbuild.core.GenerationUsage;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -142,7 +143,7 @@ public class ActiveBlueprint {
 		try {
 			return BlockStateParser.parseForBlock(blockLookup, raw, false).blockState();
 		} catch (Exception ignored) {
-			String baseId = BuildPlan.baseBlockId(raw);
+			String baseId = BlockSpec.baseBlockId(raw);
 			Identifier id = Identifier.tryParse(baseId);
 			if (id == null) return null;
 			Block block = BuiltInRegistries.BLOCK.getValue(id);

@@ -2,6 +2,7 @@ package com.sightbuild.eval;
 
 import com.sightbuild.core.BuildContext;
 import com.sightbuild.core.BuildModels;
+import com.sightbuild.core.BlockSpec;
 import com.sightbuild.core.BuildPlan;
 import com.sightbuild.core.BuildPlan.RelPos;
 import com.sightbuild.core.SightbuildConfig;
@@ -111,7 +112,7 @@ public final class RenovationEval {
 			}
 		}
 		Set<String> palette = new TreeSet<>();
-		c.blocks().values().forEach(v -> palette.add(BuildPlan.baseBlockId(v)));
+		c.blocks().values().forEach(v -> palette.add(BlockSpec.baseBlockId(v)));
 		int terrainCells = 0, far = 0;
 		for (RelPos p : c.blocks().keySet()) {
 			if (p.y() <= 0 && !inHut(p.x(), p.z())) terrainCells++;

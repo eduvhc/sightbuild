@@ -67,7 +67,7 @@ class BuildPlanTest {
 				Map.of(), null
 		);
 
-		BuildPlan demo = BuildPlan.createDemoHut(ctx);
+		BuildPlan demo = DemoPlan.hut(ctx);
 		BuildPlan.CompiledPlan compiled = demo.compile(256, 12);
 		assertTrue(compiled.blocks().containsKey(new BuildPlan.RelPos(-2, -2, -2)));
 		String prompt = BuildPrompt.user(ctx, "watchtower", 256);
@@ -196,7 +196,7 @@ class BuildPlanTest {
 				""";
 		String st = compile(json).blocks().get(new BuildPlan.RelPos(0, 3, -2));
 		assertEquals("minecraft:oak_stairs[waterlogged=false,facing=south]", st);
-		assertEquals("minecraft:a[x=2,y=3]", BuildPlan.withProps("minecraft:a[x=1]", "x=2,y=3"));
+		assertEquals("minecraft:a[x=2,y=3]", BlockSpec.withProps("minecraft:a[x=1]", "x=2,y=3"));
 	}
 
 	@Test
