@@ -17,26 +17,30 @@ class SurvivalSiteTest {
 		assertTrue(site.unavailable(new BuildPlan.RelPos(3, 0, 0)));
 		assertTrue(site.unavailable(new BuildPlan.RelPos(0, 5, 0)));
 		assertTrue(site.unavailable(new BuildPlan.RelPos(Integer.MIN_VALUE, 0, 0)));
-		StringBuilder prompt = new StringBuilder();
-		site.appendPrompt(prompt);
-		assertTrue(prompt.toString().contains("x=1 y=-2..-1,2"));
-		assertTrue(prompt.toString().contains("AVAILABLE LIGHTING ITEMS: none"));
+		assertEquals(-1, site.groundY(0, 0));
+		assertEquals(List.of("2"), site.occupiedAboveGround(1, 0));
+		assertEquals(List.of(), site.occupiedAboveGround(0, 0));
 	}
 
 	@Test
 	void strictContextUsesOnlyOwnedMaterialsAndAvailableLights() {
 		SurvivalSite site = SurvivalSite.capture(1, pos -> pos.y() < 0, List.of("minecraft:glowstone"));
 		BuildContext context = context().withSurvivalSite(Map.of("minecraft:bricks", 5, "minecraft:glowstone", 1), site);
-		String text = context.toPromptText("a trading stall with torches", 1024);
-		assertTrue(text.contains("Max total blocks allowed: 6"));
-		assertTrue(text.contains("AVAILABLE LIGHTING ITEMS (counts are in inventory below): minecraft:glowstone"));
-		assertTrue(text.contains("minecraft:glowstone: 1"));
-		assertFalse(text.contains("EASILY CRAFTABLE"));
-		String system = ClaudeBuildClient.systemPrompt(context);
-		assertTrue(system.contains("Every final NEW block"));
-		assertTrue(system.contains("omit lighting entirely"));
+		String text = BuildPrompt.user(context, "a trading stall with torches", 1024);
+		assertTrue(text.contains("MAX BLOCKS: 6"));
+		assertTrue(text.contains("LIGHTING: glowstone"));
+		assertTrue(text.contains("INVENTORY (exact counts): bricks 5, glowstone 1"));
+		assertTrue(text.contains("PLACEMENT: x and z -1..1, y -1..2."));
+		assertTrue(text.contains("z=-1..1: all -1"));
+		assertTrue(text.contains("OCCUPIED above ground: none"));
+		assertFalse(text.contains("CRAFTABLE"));
+		assertTrue(text.strip().endsWith("REQUEST: a trading stall with torches"));
+		String system = BuildPrompt.system(context);
+		assertTrue(system.contains("use only block ids listed in INVENTORY"));
+		assertTrue(system.contains("leave lighting out"));
 		assertFalse(system.contains("Mossy Hearth Cottage"));
-		assertTrue(ClaudeBuildClient.systemPrompt(context()).contains("Mossy Hearth Cottage"));
+		assertFalse(system.contains("gable_roof"));
+		assertTrue(BuildPrompt.system(context()).contains("Mossy Hearth Cottage"));
 	}
 
 	@Test

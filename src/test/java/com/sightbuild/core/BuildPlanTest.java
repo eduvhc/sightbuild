@@ -70,9 +70,9 @@ class BuildPlanTest {
 		BuildPlan demo = BuildPlan.createDemoHut(ctx);
 		BuildPlan.CompiledPlan compiled = demo.compile(256, 12);
 		assertTrue(compiled.blocks().containsKey(new BuildPlan.RelPos(-2, -2, -2)));
-		String prompt = ctx.toPromptText("watchtower", 256);
-		assertTrue(prompt.contains("minecraft:spruce_planks: 64"));
-		assertTrue(prompt.contains("2D TOP-DOWN TERRAIN & WATER MAP"));
+		String prompt = BuildPrompt.user(ctx, "watchtower", 256);
+		assertTrue(prompt.contains("spruce_planks 64"));
+		assertTrue(prompt.contains("z=-2..2: -2 0 0 0 0"));
 	}
 
 	@Test

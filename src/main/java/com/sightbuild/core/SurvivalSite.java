@@ -38,47 +38,49 @@ public final class SurvivalSite {
 		return (blocked[pos.x() + radius][pos.z() + radius] & (1L << (pos.y() + radius))) != 0;
 	}
 
-	public void appendPrompt(StringBuilder text) {
-		text.append("\nEXACT SURVIVAL PLACEMENT SPACE (relative to anchor; x,z=-")
-				.append(radius).append("..").append(radius).append(", y=-").append(radius)
-				.append("..").append(radius * 2).append("):\n")
-				.append("Each row lists inclusive occupied/unavailable Y ranges for consecutive X columns at that Z. ")
-				.append("Only unlisted cells INSIDE these bounds are air and available for new blocks. ")
-				.append("Never place a block in an occupied range, even if it is terrain or vegetation. ")
-				.append("Use existing solid ground as support and as a floor wherever suitable.\n");
-		for (int z = -radius; z <= radius; z++) {
-			text.append("z=").append(z).append(": ");
-			List<String> columns = new ArrayList<>();
-			for (int start = -radius; start <= radius;) {
-				long mask = blocked[start + radius][z + radius];
-				int end = start;
-				while (end < radius && blocked[end + 1 + radius][z + radius] == mask) end++;
-				if (mask != 0) columns.add("x=" + range(start, end) + " y=" + ranges(mask));
-				start = end + 1;
-			}
-			text.append(columns.isEmpty() ? "all air" : String.join("; ", columns)).append('\n');
-		}
-		if (lights.isEmpty()) {
-			text.append("AVAILABLE LIGHTING ITEMS: none. Omit all new lighting; keep daylight openings ")
-					.append("where appropriate and state that lighting must be added later.\n");
-		} else {
-			text.append("AVAILABLE LIGHTING ITEMS (counts are in inventory below): ")
-					.append(String.join(", ", lights)).append(". Use only these if lighting is needed.\n");
-		}
+	public int radius() {
+		return radius;
 	}
 
-	private String ranges(long mask) {
+	public int minY() {
+		return -radius;
+	}
+
+	public int maxY() {
+		return radius * 2;
+	}
+
+	public List<String> lights() {
+		return lights;
+	}
+
+	/**
+	 * the highest y of the occupied run that starts at {@link #minY()}, i.e. the ground the column stands on,
+	 * or {@code minY() - 1} when the bottom cell is air.
+	 */
+	public int groundY(int x, int z) {
+		return minY() - 1 + Long.numberOfTrailingZeros(~column(x, z));
+	}
+
+	/** occupied cells above {@link #groundY}, as inclusive y ranges such as {@code "5..9"} or {@code "12"}. */
+	public List<String> occupiedAboveGround(int x, int z) {
+		long mask = column(x, z);
+		int ground = groundY(x, z);
 		List<String> values = new ArrayList<>();
-		for (int y = -radius; y <= radius * 2; y++) {
-			if ((mask & (1L << (y + radius))) == 0) continue;
+		for (int y = ground + 1; y <= maxY(); y++) {
+			if ((mask & bit(y)) == 0) continue;
 			int start = y;
-			while (y < radius * 2 && (mask & (1L << (y + 1 + radius))) != 0) y++;
-			values.add(range(start, y));
+			while (y < maxY() && (mask & bit(y + 1)) != 0) y++;
+			values.add(start == y ? Integer.toString(start) : start + ".." + y);
 		}
-		return String.join(",", values);
+		return values;
 	}
 
-	private static String range(int start, int end) {
-		return start == end ? Integer.toString(start) : start + ".." + end;
+	private long column(int x, int z) {
+		return blocked[x + radius][z + radius];
+	}
+
+	private long bit(int y) {
+		return 1L << (y + radius);
 	}
 }

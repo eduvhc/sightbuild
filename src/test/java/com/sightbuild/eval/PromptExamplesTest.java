@@ -1,7 +1,7 @@
 package com.sightbuild.eval;
 
 import com.sightbuild.core.BuildPlan;
-import com.sightbuild.core.ClaudeBuildClient;
+import com.sightbuild.core.BuildPrompt;
 import com.sightbuild.eval.Scenarios.Kind;
 import com.sightbuild.eval.Scenarios.Scenario;
 import com.sightbuild.eval.VoxelScorer.ScoreReport;
@@ -14,12 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** compiles the few-shot examples straight out of SYSTEM_PROMPT so a broken example can never ship. */
+/** compiles the few-shot examples straight out of the creative system prompt so a broken example can never ship. */
 class PromptExamplesTest {
 
 	/** the json object that follows the given marker in the system prompt, matched by brace depth. */
 	static String example(String marker) {
-		String p = ClaudeBuildClient.systemPrompt();
+		String p = BuildPrompt.creativeSystem();
 		int start = p.indexOf('{', p.indexOf(marker));
 		int depth = 0;
 		for (int i = start; i < p.length(); i++) {

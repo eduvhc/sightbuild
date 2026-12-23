@@ -279,7 +279,7 @@ public class SightbuildClient implements ClientModInitializer {
 					}
 					try {
 						BuildContext buildCtx = strictSurvival ? ContextScanner.withSurvivalSite(client, captured,
-								Math.max(10, settings.scanRadius + 3)) : captured;
+								settings.buildRadius()) : captured;
 						requestPlan(source, request, settings, buildCtx, prompt, modelLabel, provider, false, null);
 					} catch (RuntimeException failure) {
 						finishGenerationError(source, failure);
@@ -345,7 +345,7 @@ public class SightbuildClient implements ClientModInitializer {
 			String problem, GenerationUsage usage) {
 		sendInfo(source, "Adapting the plan to the available space and materials: " + problem);
 		BuildContext refreshed = ContextScanner.withSurvivalSite(source.getClient(), context,
-				Math.max(10, settings.scanRadius + 3));
+				settings.buildRadius());
 		requestPlan(source, request, settings, refreshed, prompt
 				+ "\nThe previous plan was rejected by the game: " + problem
 				+ "\nReturn a smaller or repositioned complete design using the updated exact space and inventory.",
@@ -396,7 +396,7 @@ public class SightbuildClient implements ClientModInitializer {
 			GenerationUsage usage, SightbuildConfig settings) {
 		boolean strictSurvival = ctx.survivalSite() != null;
 		BuildPlan.CompiledPlan compiled = plan.compile(settings.maxBlocks + (strictSurvival ? 1 : 0),
-				Math.max(10, settings.scanRadius + 3));
+				settings.buildRadius());
 		BlockPos anchor = new BlockPos(ctx.anchorX(), ctx.anchorY(), ctx.anchorZ());
 		ActiveBlueprint bp = ActiveBlueprint.fromCompiled(compiled, anchor, source.getLevel(), designedBy, usage);
 		if (strictSurvival) {
@@ -405,8 +405,12 @@ public class SightbuildClient implements ClientModInitializer {
 			if (bp.blocks.isEmpty()) return "No new blocks were planned.";
 			List<String> problems = new ArrayList<>();
 			if (bp.blocks.size() > settings.maxBlocks) problems.add("Too many blocks for the configured limit.");
-			var missing = SurvivalMaterials.missing(bp.requiredBaseBlocks, ctx.inventoryBlocks());
-			if (!missing.isEmpty()) problems.add("Unavailable inventory blocks: " + missing);
+			Map<String, Integer> planned = bp.requiredBaseBlocks;
+			var missing = SurvivalMaterials.missing(planned, ctx.inventoryBlocks());
+			if (!missing.isEmpty()) problems.add("More blocks than the inventory holds: " + missing.keySet().stream()
+					.map(id -> id.replace("minecraft:", "") + " planned " + planned.get(id) + ", owned "
+							+ ctx.inventoryBlocks().getOrDefault(id, 0))
+					.collect(java.util.stream.Collectors.joining("; ")));
 			var unsupported = bp.blocks.values().stream().filter(state -> !SurvivalMaterials.supported(state))
 					.map(state -> BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()).distinct().toList();
 			if (!unsupported.isEmpty()) problems.add("Unsupported placement states: " + unsupported);

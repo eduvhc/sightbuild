@@ -19,12 +19,12 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 	@Override
 	public CompletableFuture<BuildPlan> generate(SightbuildConfig config, BuildContext context,
 			String userPrompt, ProgressListener listener) {
-		ProgressListener progress = listener != null ? listener : (stage, detail, chars, ops, name) -> {};
+		ProgressListener progress = ProviderSupport.orSilent(listener);
 		String effort = config.effortLevel();
 		String model = config.selectedModel();
 		String configuredExecutable = config.claudeExecutable;
-		String prompt = context.toPromptText(userPrompt, config.maxBlocks);
-		int radius = Math.max(10, config.scanRadius + 3);
+		String prompt = BuildPrompt.user(context, userPrompt, config.maxBlocks);
+		int radius = config.buildRadius();
 		int blockLimit = config.maxBlocks;
 		return CompletableFuture.supplyAsync(() -> {
 			Path directory = null;
@@ -41,12 +41,12 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 					throw new IllegalStateException("Sign in to Claude Code with your Claude account, then retry.");
 				}
 				JsonObject account = readResponse(output);
-				if (!"true".equals(ClaudeBuildClient.getStr(account, "loggedIn"))
-						|| !"claude.ai".equals(ClaudeBuildClient.getStr(account, "authMethod"))
-						|| !"firstParty".equals(ClaudeBuildClient.getStr(account, "apiProvider"))) {
+				if (!"true".equals(ProviderSupport.str(account, "loggedIn"))
+						|| !"claude.ai".equals(ProviderSupport.str(account, "authMethod"))
+						|| !"firstParty".equals(ProviderSupport.str(account, "apiProvider"))) {
 					throw new IllegalStateException("Claude Code needs a Claude subscription sign-in for this mode.");
 				}
-				Files.writeString(system, ClaudeBuildClient.systemPrompt(context));
+				Files.writeString(system, BuildPrompt.system(context));
 				Files.writeString(input, prompt);
 				var arguments = new ArrayList<>(List.of("--print", "--safe-mode", "--strict-mcp-config",
 						"--tools", "", "--disallowedTools", "*", "--disable-slash-commands",
@@ -65,11 +65,11 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 					throw new IllegalStateException("Claude Code could not complete the request. Check your sign-in and usage in Claude Code.");
 				}
 				JsonObject response = readResponse(output);
-				if (!"success".equals(ClaudeBuildClient.getStr(response, "subtype"))
-						|| "true".equals(ClaudeBuildClient.getStr(response, "is_error"))) {
+				if (!"success".equals(ProviderSupport.str(response, "subtype"))
+						|| "true".equals(ProviderSupport.str(response, "is_error"))) {
 					throw new IllegalStateException("Claude Code returned an unsuccessful response.");
 				}
-				String text = ClaudeBuildClient.getStr(response, "result");
+				String text = ProviderSupport.str(response, "result");
 				BuildPlan plan = BuildPlan.fromProviderResponse(text, blockLimit, radius, "Claude Code",
 						readUsage(response, model));
 				progress.onProgress("Blueprint received", "", text.length(), plan.ops.size(), plan.name);
@@ -83,9 +83,9 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 	}
 
 	static boolean isUsageLimit(JsonObject response) {
-		return "429".equals(ClaudeBuildClient.getStr(response, "api_error_status"))
-				|| "rate_limit_error".equals(ClaudeBuildClient.getStr(response, "api_error_type"))
-				|| "usage_limit_reached".equals(ClaudeBuildClient.getStr(response, "api_error"));
+		return "429".equals(ProviderSupport.str(response, "api_error_status"))
+				|| "rate_limit_error".equals(ProviderSupport.str(response, "api_error_type"))
+				|| "usage_limit_reached".equals(ProviderSupport.str(response, "api_error"));
 	}
 
 	private static JsonObject readOptionalResponse(Path path) {
@@ -108,7 +108,7 @@ final class ClaudeCodeBuildClient implements BuildModelClient {
 				JsonObject details = entry.getValue().getAsJsonObject();
 				long output = GenerationUsage.count(details, "outputTokens");
 				if (output > maxOutput) {
-					String canonical = ClaudeBuildClient.getStr(details, "canonicalModel");
+					String canonical = ProviderSupport.str(details, "canonicalModel");
 					model = SightbuildConfig.isModelId(canonical) ? canonical : entry.getKey();
 					maxOutput = output;
 				}

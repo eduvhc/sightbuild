@@ -52,6 +52,16 @@ class ModelProvidersTest {
 	}
 
 	@Test
+	void claudePayloadCachesTheStaticSystemPrompt() {
+		SightbuildConfig config = new SightbuildConfig();
+		config.model = "claude-opus-5-5";
+		JsonObject system = new ClaudeBuildClient().buildRequestPayload(config, context(), "a hut", true)
+				.getAsJsonArray("system").get(0).getAsJsonObject();
+		assertEquals(BuildPrompt.system(context()), system.get("text").getAsString());
+		assertEquals("ephemeral", system.getAsJsonObject("cache_control").get("type").getAsString());
+	}
+
+	@Test
 	void claudeRefusalBecomesAReadableError() {
 		ClaudeBuildClient.StreamResult refused = new ClaudeBuildClient.StreamResult("", 0, 0, null, "refusal", null, 3);
 		String message = ClaudeBuildClient.describeFailure(refused, "Fable 5.2", 64000);
